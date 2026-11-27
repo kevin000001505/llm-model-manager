@@ -1,3 +1,4 @@
+import glob
 import logging
 import os
 import pty
@@ -6,7 +7,8 @@ import subprocess
 import sys
 import time
 
-from backend.config import CACHE_DIR, RADIANCE_EXT
+from backend.config import CACHE_DIR
+from backend.hf_hub import download_filenames
 from backend.models import ModelSetup
 from backend.state import load_state, save_state
 from backend.sync import sync_system
@@ -18,12 +20,24 @@ log = logging.getLogger(__name__)
 def process_model(req: ModelSetup) -> None:
     """Download via huggingface_hub.snapshot_download with a pre-resolved SHA in req.revision."""
     log.info(f"Starting background download for {req.symlink_name} ({req.revision[:12]})...")
-    if req.quant.endswith(RADIANCE_EXT):
-        patterns = [req.quant]
+    # Download exact filenames: glob patterns built from the uppercased quant tag miss repos
+    # that name files in lowercase (e.g. `*-q6_k.gguf`), which then shows as "missing".
+    try:
+        filenames = download_filenames(req.hf_repo, req.revision, req.quant, req.mmproj)
+    except Exception as e:
+        filenames, list_err = [], f"Could not list repo files: {e}"
     else:
-        patterns = [f"*{req.quant}.gguf", f"*{req.quant}-*-of-*.gguf"]
-    if req.mmproj:
-        patterns.append(f"*mmproj*{req.mmproj}*.gguf")
+        list_err = f"No files in {req.hf_repo} match {req.quant}"
+    if not filenames:
+        log.error(f"Download aborted for {req.symlink_name}: {list_err}")
+        state = load_state()
+        if req.symlink_name in state:
+            state[req.symlink_name]["status"] = "error"
+            state[req.symlink_name]["error_msg"] = list_err[:120]
+            save_state(state)
+        return
+    # snapshot_download filters with fnmatch; escape so names with [ ] * ? match literally.
+    patterns = [glob.escape(name) for name in filenames]
 
     script_code = f"""
 import os

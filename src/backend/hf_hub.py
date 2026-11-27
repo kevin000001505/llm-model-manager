@@ -54,22 +54,38 @@ def get_commits(repo: str, limit: int = 50, revision: str = "main") -> list:
     return result
 
 
-def pre_flight_size(repo: str, sha: str, quant: str, mmproj: str) -> int:
-    api = HfApi(token=None)
-    info = api.model_info(repo, revision=sha, files_metadata=True)
+def matching_files(siblings, quant: str, mmproj: str) -> list:
+    """Repo files a config needs: the quant's GGUF(s) plus the mmproj, matched case-insensitively.
+
+    Upload names vary in case (`model-Q6_K.gguf` vs `model-q6_k.gguf`), so match the tag through
+    QUANT_REGEX rather than a glob, which is case-sensitive on Linux.
+    """
     if quant.endswith(RADIANCE_EXT):
         # A radiance "quant" is the container's filename: one file holds the whole model.
-        return sum(f.size or 0 for f in info.siblings if f.rfilename == quant)
-    total = 0
-    for f in info.siblings:
-        if not f.size or not f.rfilename.endswith(".gguf"):
+        return [f for f in siblings if f.rfilename == quant]
+    out = []
+    for f in siblings:
+        if not f.rfilename.endswith(".gguf"):
             continue
         match = re.search(QUANT_REGEX, f.rfilename, re.IGNORECASE)
         if not match:
             continue
-        is_mmproj_file = "mmproj" in f.rfilename.lower()
-        if is_mmproj_file and mmproj and match.group(1).upper() == mmproj.upper():
-            total += f.size
-        elif not is_mmproj_file and match.group(1).upper() == quant.upper():
-            total += f.size
-    return total
+        tag = match.group(1).upper()
+        if "mmproj" in f.rfilename.lower():
+            if mmproj and tag == mmproj.upper():
+                out.append(f)
+        elif tag == quant.upper():
+            out.append(f)
+    return out
+
+
+def download_filenames(repo: str, sha: str, quant: str, mmproj: str) -> list:
+    """Exact filenames to download for a config at a pinned revision."""
+    info = HfApi(token=None).model_info(repo, revision=sha)
+    return [f.rfilename for f in matching_files(info.siblings, quant, mmproj)]
+
+
+def pre_flight_size(repo: str, sha: str, quant: str, mmproj: str) -> int:
+    api = HfApi(token=None)
+    info = api.model_info(repo, revision=sha, files_metadata=True)
+    return sum(f.size or 0 for f in matching_files(info.siblings, quant, mmproj))
