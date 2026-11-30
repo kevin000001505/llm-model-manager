@@ -15,7 +15,7 @@ class TestHtmlStructure:
     def test_all_script_tags_present(self, html):
         """Verify all modular JS files are loaded."""
         scripts = html.find_all("script", src=True)
-        srcs = [s["src"] for s in scripts if s["src"].startswith("/js/")]
+        srcs = [s["src"].split("?")[0] for s in scripts if s["src"].startswith("/js/")]  # ?v=<hash> cache stamp
         expected = [
             "/js/state.js",
             "/js/utils.js",
@@ -25,9 +25,11 @@ class TestHtmlStructure:
             "/js/render.js",
             "/js/ws.js",
             "/js/form.js",
+            "/js/power.js",
+            "/js/strata.js",
             "/js/app.js",
         ]
-        assert len(srcs) == 9, f"Expected 9 script tags, found {len(srcs)}"
+        assert len(srcs) == 11, f"Expected 11 script tags, found {len(srcs)}"
         for src in expected:
             assert src in srcs, f"Missing script: {src}"
 
@@ -40,6 +42,8 @@ class TestHtmlStructure:
         assert "App.init()" in init_text
         assert "Ws.connect()" in init_text
         assert "LocalModels.fetch()" in init_text
+        assert "Power.init()" in init_text
+        assert "Strata.init()" in init_text
 
     def test_form_elements_exist(self, html):
         """Verify all form input elements are present."""
@@ -213,7 +217,7 @@ class TestStyling:
     def test_tailwind_css_loaded(self, html):
         """Verify Tailwind CSS is linked."""
         links = html.find_all("link", rel="stylesheet")
-        css_srcs = [link["href"] for link in links]
+        css_srcs = [link["href"].split("?")[0] for link in links]  # ?v=<hash> cache stamp
         assert "/static/output.css" in css_srcs
 
     def test_favicon_present(self, html):

@@ -9,8 +9,7 @@ case "${1:-help}" in
     case "$BACKEND" in
       vulkan) OVERRIDE="docker-compose.vulkan.yml" ;;
       cuda)   OVERRIDE="docker-compose.cuda.yml" ;;
-      sycl)   OVERRIDE="docker-compose.sycl.yml" ;;
-      *)      echo "Unknown LLAMA_BACKEND: $BACKEND (expected 'cuda', 'vulkan' or 'sycl')"; exit 1 ;;
+      *)      echo "Unknown LLAMA_BACKEND: $BACKEND (expected 'cuda' or 'vulkan')"; exit 1 ;;
     esac
     EXTRA=()
     [ "${RADIANCE:-0}" = 1 ] && EXTRA=(-f docker-compose.radiance.yml)

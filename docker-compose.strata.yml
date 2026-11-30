@@ -1,0 +1,16 @@
+# Strata backend (https://github.com/Niko1221/Strata, AMD HIP). llama-swap starts each strata config
+# as a sibling container through the docker socket, so this grants llama-swap root on the host.
+# Add to COMPOSE_FILE. Prepare the model first with /etc/komodo/stacks/strata/prepare.sh.
+services:
+  llm-model-manager:
+    environment:
+      # docker run needs the HOST path of Strata's /data (models, pack, presets).
+      - STRATA_DATA_HOST=${STRATA_DATA:-${MODELS}/strata}
+      - STRATA_IMAGE=${STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.13-rocm-gfx120x}
+      - STRATA_GPU=${STRATA_GPU:-}
+      - STRATA_GROUPS=${RENDER_GID:?set RENDER_GID in .env},${VIDEO_GID:?set VIDEO_GID in .env}
+      - LLAMA_NET=${LLAMA_NET:-llm-llama-net}
+
+  llama-swap:
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

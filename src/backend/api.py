@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -8,9 +9,9 @@ from fastapi import BackgroundTasks, HTTPException, WebSocket, WebSocketDisconne
 
 from backend import config as cfg
 from backend.cache import scan_cache, prune_unreferenced_revisions
-from backend.config import BACKEND_RADIANCE, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT
+from backend.config import BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT
 from backend.hf_hub import get_branches, get_commits, pre_flight_size, resolve_sha
-from backend.models import ModelSetup, RevisionDeleteReq, RpcModeReq
+from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataApply, StrataSetup
 from backend.state import format_bytes, iter_configs, load_state, save_state
 from backend.sync import SAFE_ARG, radiance_args, sync_system
 from backend.websocket import manager
@@ -161,7 +162,93 @@ async def get_gpus():
             "enabled": bool(cfg.MODELS_HOST),
             "gpu": cfg.RADIANCE_GPU if cfg.RADIANCE_GPU in cfg.GPUS else GPU_ALL,
         },
+        "strata": {
+            "enabled": bool(cfg.STRATA_DATA_HOST),
+            "gpu": cfg.STRATA_GPU if cfg.STRATA_GPU in cfg.GPUS else GPU_ALL,
+        },
     }
+
+
+# --- API: Strata ---
+async def setup_strata(req: StrataSetup):
+    """Register a Strata preset as a llama-swap model. Strata downloads and prepares its model
+    itself (stacks/strata/prepare.sh), so nothing is downloaded here."""
+    if not cfg.STRATA_DATA_HOST:
+        raise HTTPException(status_code=400, detail="strata backend is off: set STRATA_DATA_HOST (add docker-compose.strata.yml).")
+    name, preset = req.name.strip(), req.preset.strip()
+    if not SAFE_ARG.match(name) or not SAFE_ARG.match(preset):
+        raise HTTPException(status_code=400, detail="strata names and presets may only use letters, digits and _./:=,+@-.")
+    state = load_state()
+    existing = state.get(name)
+    if existing and existing.get("backend") != BACKEND_STRATA:
+        raise HTTPException(status_code=409, detail=f"A {existing.get('backend') or 'llama'} config named '{name}' exists already.")
+    state[name] = {
+        "repo": "", "quant": req.label.strip() or preset, "mmproj": "", "revision": "",
+        "params": {"preset": preset}, "status": "ready", "backend": BACKEND_STRATA,
+        "gpu": cfg.STRATA_GPU if cfg.STRATA_GPU in cfg.GPUS else GPU_ALL,
+    }
+    save_state(state)
+    sync_system(state)
+    return {"status": f"Strata preset '{preset}' served as '{name}'."}
+
+
+async def strata_presets():
+    """The saved Strata presets and their choices, plus the last apply / prepare run."""
+    from backend import strata
+    if not strata.enabled():
+        return {"enabled": False, "presets": [], "job": {"exists": False, "running": False}}
+    try:
+        presets = await asyncio.to_thread(strata.list_presets)
+        job = await asyncio.to_thread(strata.job_status)
+    except Exception as e:
+        log.error(f"Reading Strata presets failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Reading Strata presets failed: {e}")
+    return {"enabled": True, "presets": presets, "job": job}
+
+
+async def strata_job():
+    from backend import strata
+    if not strata.enabled():
+        return {"exists": False, "running": False}
+    return await asyncio.to_thread(strata.job_status)
+
+
+async def strata_apply(req: StrataApply):
+    from backend import strata
+    if not strata.enabled():
+        raise HTTPException(status_code=400, detail="strata backend is off: set STRATA_DATA_HOST (add docker-compose.strata.yml).")
+    settings = req.model_dump(exclude={"preset"})
+    try:
+        strata.launch_args(req.preset, settings)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        return await asyncio.to_thread(strata.apply, req.preset, settings)
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:
+        log.error(f"Starting the Strata apply run failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Starting the Strata apply run failed: {e}")
+
+
+# --- API: GPU power limits ---
+async def get_power():
+    from backend import power
+    return power.status()
+
+
+async def set_power(req: PowerLimitReq):
+    from backend import power
+    try:
+        gpu = power.set_limit(req.gpu, req.watts)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except OSError as e:
+        log.error(f"Writing power limit for {req.gpu} failed: {e}")
+        raise HTTPException(status_code=500, detail=f"sysfs write failed: {e}")
+    return {"status": f"{req.gpu} power limit set to {gpu['cap_w']} W", "gpu": gpu}
 
 
 def validate_placement(req: ModelSetup) -> None:

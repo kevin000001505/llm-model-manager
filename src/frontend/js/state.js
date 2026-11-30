@@ -10,7 +10,7 @@ const AppState = (() => {
     let lastCommitsStr = "";
     let selectedBranch = "main";
     let isRpcMode = false;
-    let gpuInfo = { gpus: [], radiance: { enabled: false, gpu: "all" } };
+    let gpuInfo = { gpus: [], radiance: { enabled: false, gpu: "all" }, strata: { enabled: false, gpu: "all" } };
     let lastQuantData = null;
 
     return {

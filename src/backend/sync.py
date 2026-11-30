@@ -11,8 +11,9 @@ import docker as docker_sdk
 
 from backend import config as cfg
 from backend.config import (
-    BACKEND_LLAMA, BACKEND_RADIANCE, CACHE_DIR, CONFIG_PATH, GPU_ALL, LLAMA_SHORT_FLAGS,
+    BACKEND_LLAMA, BACKEND_RADIANCE, BACKEND_STRATA, CACHE_DIR, CONFIG_PATH, GPU_ALL, LLAMA_SHORT_FLAGS,
     LLAMA_SWAP_CONTAINER, QUANT_REGEX, RADIANCE_EXT, RADIANCE_LABEL, RADIANCE_PORT, SERVED_DIR,
+    STRATA_LABEL, STRATA_PORT,
 )
 from backend.state import iter_configs, load_state, save_state
 
@@ -22,21 +23,22 @@ log = logging.getLogger(__name__)
 SAFE_ARG = re.compile(r"^[A-Za-z0-9_./:=,+@-]+$")
 
 
-def stop_radiance_containers(client) -> None:
-    """radiance containers are llama-swap's siblings, not its children: a llama-swap restart
-    would leave them running and holding the card, so stop them first."""
-    for container in client.containers.list(filters={"label": f"{RADIANCE_LABEL}=1"}):
-        try:
-            container.stop(timeout=60)
-            log.info(f"Stopped radiance container {container.name}.")
-        except Exception as e:
-            log.error(f"Failed to stop radiance container {container.name}: {e}")
+def stop_sibling_containers(client) -> None:
+    """radiance and Strata containers are llama-swap's siblings, not its children: a llama-swap
+    restart would leave them running and holding the card, so stop them first."""
+    for label, timeout in ((RADIANCE_LABEL, 60), (STRATA_LABEL, 120)):
+        for container in client.containers.list(filters={"label": f"{label}=1"}):
+            try:
+                container.stop(timeout=timeout)
+                log.info(f"Stopped sibling container {container.name}.")
+            except Exception as e:
+                log.error(f"Failed to stop sibling container {container.name}: {e}")
 
 
 def restart_llama_swap() -> None:
     try:
         client = docker_sdk.from_env()
-        stop_radiance_containers(client)
+        stop_sibling_containers(client)
         container = client.containers.get(LLAMA_SWAP_CONTAINER)
         container.restart()
         log.info(f"Restarted {LLAMA_SWAP_CONTAINER} to apply new config.")
@@ -49,6 +51,8 @@ def gpu_placement(data: dict) -> str:
     that has since left GPUS falls back to GPU_ALL."""
     if data.get("backend") == BACKEND_RADIANCE:
         gpu = cfg.RADIANCE_GPU or GPU_ALL
+    elif data.get("backend") == BACKEND_STRATA:
+        gpu = cfg.STRATA_GPU or GPU_ALL
     else:
         gpu = data.get("gpu") or GPU_ALL
     if gpu != GPU_ALL and gpu not in cfg.GPUS:
@@ -111,6 +115,49 @@ def radiance_entry(name: str, params: dict) -> dict:
     }
 
 
+def strata_container_name(name: str) -> str:
+    return "strata-" + re.sub(r"[^A-Za-z0-9_.-]", "-", name)
+
+
+def strata_entry(name: str, params: dict) -> dict:
+    """llama-swap model entry that runs a prepared Strata preset in its own container on the
+    llama-swap network. The image's entrypoint starts `strata launch --preset PRESET` and stops the
+    engine cleanly on SIGTERM. The preset was saved keyless by prepare.sh (llama-swap cannot add an
+    Authorization header); the container publishes no port, so only llama-swap's network reaches it.
+    STRATA_ALLOWED_HOSTS=* because llama-swap passes the client's Host header through."""
+    preset = str(params.get("preset") or "")
+    if not preset:
+        raise ValueError("a strata config needs a \"preset\" (the name prepare.sh saved)")
+    container = strata_container_name(name)
+    run = [
+        "docker", "run", "--rm", "--name", container,
+        "--label", f"{STRATA_LABEL}=1", "--network", cfg.LLAMA_NET,
+        "--device", "/dev/kfd", "--device", "/dev/dri",
+    ]
+    for gid in cfg.STRATA_GROUPS:
+        run.extend(["--group-add", gid])
+    run.extend([
+        "--security-opt", "seccomp=unconfined", "--ulimit", "memlock=-1:-1", "--shm-size", "2g",
+        "-e", f"PRESET={preset}", "-v", f"{cfg.STRATA_DATA_HOST}:/data",
+    ])
+    bad = [a for a in run + [cfg.STRATA_IMAGE] if not SAFE_ARG.match(a)]
+    if bad:
+        raise ValueError(f"unsafe characters in strata command: {bad}")
+    # The one token SAFE_ARG can't pass: quoted, so the sh -c below doesn't glob it.
+    inner = " ".join(run + ['-e "STRATA_ALLOWED_HOSTS=*"', cfg.STRATA_IMAGE])
+    # A settings change (strata.apply / prepare.sh) runs the engine in strata-prepare: wait for it
+    # rather than fight it for the card.
+    wait = 'while [ -n "$(docker ps -q -f name=^strata-prepare$)" ]; do sleep 5; done'
+    return {
+        # A container left over from a llama-swap crash would block the name; remove it first.
+        "cmd": f"sh -c '{wait}; docker rm -f {container} >/dev/null 2>&1; exec {inner} >/proc/1/fd/1 2>&1'",
+        # The engine drains and frees the card on SIGTERM; a big model needs more than Docker's 10 s.
+        "cmdStop": f"docker stop -t 120 {container}",
+        "proxy": f"http://{container}:{STRATA_PORT}",
+        "unloadTimeout": 130,
+    }
+
+
 def matrix_routing(placements: dict):
     """llama-swap matrix routing for GPU placement: models on different GPUs run together, a new
     model on a busy GPU swaps out the one there, and a GPU_ALL model runs alone (it is in no set).
@@ -156,7 +203,7 @@ def sync_system(state: dict, restart: bool = True) -> None:
 
     swap_models = {}
     placements = {}
-    has_radiance = False
+    has_sibling = False  # radiance or Strata: both load for minutes before /health answers
     state_changed = False
     rpc_mode = state.get("_meta", {}).get("rpc_mode", False)
 
@@ -174,6 +221,20 @@ def sync_system(state: dict, restart: bool = True) -> None:
         mmproj = data.get("mmproj", "")
         params = data.get("params", {})
         backend = data.get("backend") or BACKEND_LLAMA
+
+        if backend == BACKEND_STRATA:
+            # Strata keeps its own model files (STRATA_DATA_HOST), so there is no HF snapshot to check.
+            if not cfg.STRATA_DATA_HOST:
+                log.warning(f"Skipping strata config {name}: STRATA_DATA_HOST is not set.")
+                continue
+            try:
+                swap_models[name] = strata_entry(name, params)
+            except ValueError as e:
+                log.error(f"Skipping strata config {name}: {e}")
+                continue
+            placements[name] = gpu_placement(data)
+            has_sibling = True
+            continue
 
         rev = rev_lookup.get((repo, sha)) if repo and sha else None
         if rev is None:
@@ -208,7 +269,7 @@ def sync_system(state: dict, restart: bool = True) -> None:
                 pass
             swap_models[name] = entry
             placements[name] = gpu_placement(data)
-            has_radiance = True
+            has_sibling = True
             continue
 
         quant_files = []
@@ -304,8 +365,8 @@ def sync_system(state: dict, restart: bool = True) -> None:
         save_state(state)
 
     swap_config = {}
-    if has_radiance:
-        # radiance loads, plans and warms its kernels before /health answers 200.
+    if has_sibling:
+        # radiance and Strata load, plan and warm up before /health answers 200.
         swap_config["healthCheckTimeout"] = 900
     swap_config["models"] = swap_models
     routing = matrix_routing(placements) if cfg.GPUS else None

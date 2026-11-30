@@ -8,7 +8,7 @@ import json
 
 from contextlib import asynccontextmanager
 from fastapi import BackgroundTasks, FastAPI, WebSocket
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.api import (
@@ -16,14 +16,21 @@ from backend.api import (
     delete_revision,
     get_gpus,
     get_local_models,
+    get_power,
     get_quants,
+    set_power,
     setup_model,
+    setup_strata,
+    strata_apply,
+    strata_job,
+    strata_presets,
     toggle_rpc,
     api_get_commits,
     api_get_branches,
     websocket_endpoint,
 )
-from backend.models import ModelSetup, RevisionDeleteReq, RpcModeReq
+from backend.ui import versioned_index
+from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataApply, StrataSetup
 from backend.state import iter_configs, load_state, save_state
 from backend.sync import sync_system
 from backend.websocket import manager
@@ -48,6 +55,10 @@ async def lifespan(app: FastAPI):
 
     prune_unreferenced_revisions(state)
     sync_system(state, restart=False)
+
+    # sysfs power caps reset on host reboot; put the saved ones back.
+    from backend.power import apply_saved
+    apply_saved()
 
     resumed = 0
     for name, data in iter_configs(state):
@@ -93,10 +104,21 @@ app.mount("/static", StaticFiles(directory=os.path.join(_frontend_dir, "static")
 app.mount("/js", StaticFiles(directory=os.path.join(_frontend_dir, "js")), name="js")
 
 
+@app.middleware("http")
+async def revalidate_ui(request, call_next):
+    """The page, its JS and CSS change with every rebuild: make browsers check them (ETag, so a
+    304 when unchanged) instead of guessing a cache lifetime and showing an old layout."""
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith(("/js/", "/static/")):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 # --- UI Routes ---
 @app.get("/")
 async def serve_ui():
-    return FileResponse(os.path.join(_frontend_dir, "index.html"))
+    return HTMLResponse(versioned_index(_frontend_dir), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -141,6 +163,16 @@ async def api_gpus():
     return await get_gpus()
 
 
+@app.get("/api/power")
+async def api_power():
+    return await get_power()
+
+
+@app.post("/api/power")
+async def api_power_set(req: PowerLimitReq):
+    return await set_power(req)
+
+
 @app.post("/api/rpc_mode")
 async def api_rpc(req: RpcModeReq):
     return await toggle_rpc(req)
@@ -154,6 +186,26 @@ async def api_revision_delete(req: RevisionDeleteReq):
 @app.post("/api/setup")
 async def api_setup(req: ModelSetup, background_tasks: BackgroundTasks):
     return await setup_model(req, background_tasks)
+
+
+@app.post("/api/strata")
+async def api_strata(req: StrataSetup):
+    return await setup_strata(req)
+
+
+@app.get("/api/strata/presets")
+async def api_strata_presets():
+    return await strata_presets()
+
+
+@app.get("/api/strata/job")
+async def api_strata_job():
+    return await strata_job()
+
+
+@app.post("/api/strata/apply")
+async def api_strata_apply(req: StrataApply):
+    return await strata_apply(req)
 
 
 @app.delete("/api/configs/{symlink_name}")

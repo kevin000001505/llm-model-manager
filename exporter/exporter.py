@@ -10,9 +10,8 @@ LLM: asks llama-swap which models are loaded and re-exports each one's /metrics
 not loaded are never contacted, so a scrape can't start one.
 
 Config (env):
-  GPU_PCI          r9700:0000:01:00.0,b50:0000:02:00.0   card name by PCI address
-  GPUS             r9700:Vulkan0,b50:Vulkan1             card name by llama.cpp device
-  GPU_VRAM_MIB     b50:16304                             VRAM size where sysfs has none (xe)
+  GPU_PCI          r9700:0000:01:00.0                    card name by PCI address
+  GPUS             r9700:Vulkan0                         card name by llama.cpp device
   RADIANCE_GPU     r9700
   LLAMA_SWAP       http://llama-swap:8080
   PORT             9835
@@ -38,7 +37,6 @@ def pairs(env):
 
 GPU_BY_PCI = {pci: name for name, pci in pairs("GPU_PCI").items()}
 GPU_BY_DEVICE = {dev: name for name, dev in pairs("GPUS").items()}
-VRAM_MIB = {name: int(mib) for name, mib in pairs("GPU_VRAM_MIB").items()}
 RADIANCE_GPU = os.environ.get("RADIANCE_GPU", "")
 LLAMA_SWAP = os.environ.get("LLAMA_SWAP", "http://llama-swap:8080")
 PORT = int(os.environ.get("PORT", "9835"))
@@ -98,7 +96,7 @@ def fdinfo_clients():
                 info[key] = value.strip()
             if "drm-client-id" not in info or "drm-pdev" not in info:
                 continue
-            # amdgpu: drm-resident-vram, xe: drm-resident-vram0 (one per VRAM region)
+            # drm-resident-vram, or one key per VRAM region on drivers that split it
             vram = 0
             for key, value in info.items():
                 if re.fullmatch(r"drm-resident-vram\d*", key):
@@ -126,11 +124,8 @@ def gpu_metrics():
 
         used = read(f"{dev}/mem_info_vram_used")
         total = read(f"{dev}/mem_info_vram_total")
-        if used is None:  # xe: no sysfs counter; sum what its clients hold
-            used = sum(per_proc.values())
-        if total is None and gpu in VRAM_MIB:
-            total = VRAM_MIB[gpu] << 20
-        out.append(fmt("ai_gpu_vram_used_bytes", base, used))
+        if used is not None:
+            out.append(fmt("ai_gpu_vram_used_bytes", base, used))
         if total is not None:
             out.append(fmt("ai_gpu_vram_total_bytes", base, total))
 
@@ -140,16 +135,6 @@ def gpu_metrics():
         mem_busy = read(f"{dev}/mem_busy_percent")
         if mem_busy is not None:
             out.append(fmt("ai_gpu_memory_busy_percent", base, mem_busy))
-
-        # xe: per-GT idle residency (gt0-rc render/compute, gt1-mc media) and clock
-        for gt in sorted(glob.glob(f"{dev}/tile*/gt*")):
-            name = (read(f"{gt}/gtidle/name") or os.path.basename(gt)).split("-")[-1]
-            idle_ms = read(f"{gt}/gtidle/idle_residency_ms")
-            if idle_ms is not None:
-                out.append(fmt("ai_gpu_gt_idle_seconds_total", {**base, "gt": name}, int(idle_ms) / 1000))
-            freq = read(f"{gt}/freq0/act_freq")
-            if freq is not None:
-                out.append(fmt("ai_gpu_clock_mhz", {**base, "gt": name}, freq))
     return out
 
 

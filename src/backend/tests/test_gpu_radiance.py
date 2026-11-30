@@ -11,7 +11,7 @@ from backend.hf_hub import pre_flight_size
 from backend.models import ModelSetup
 from backend.sync import radiance_args, restart_llama_swap, sync_system
 
-GPUS = {"r9700": "Vulkan0", "b50": "Vulkan1"}
+GPUS = {"r9700": "Vulkan0", "card2": "Vulkan1"}
 
 
 def cache_with(*repos):
@@ -65,7 +65,7 @@ def run_sync(tmp_state_dir, configs, gpus=GPUS, models_host="/opt/models", radia
 
 class TestParseGpus:
     def test_parses_in_order(self):
-        assert list(parse_gpus("r9700:Vulkan0, b50:Vulkan1").items()) == [("r9700", "Vulkan0"), ("b50", "Vulkan1")]
+        assert list(parse_gpus("r9700:Vulkan0, card2:Vulkan1").items()) == [("r9700", "Vulkan0"), ("card2", "Vulkan1")]
 
     def test_empty_is_no_gpus(self):
         assert parse_gpus("") == {}
@@ -78,7 +78,7 @@ class TestParseGpus:
 
 class TestLlamaPlacement:
     def test_pins_config_to_its_gpu(self, tmp_state_dir):
-        cfg, _ = run_sync(tmp_state_dir, [gguf("small", gpu="b50")])
+        cfg, _ = run_sync(tmp_state_dir, [gguf("small", gpu="card2")])
         assert "--device Vulkan1 " in cfg["models"]["small-Q4_K_M"]["cmd"]
 
     def test_all_gpus_lists_every_device(self, tmp_state_dir):
@@ -86,7 +86,7 @@ class TestLlamaPlacement:
         assert "--device Vulkan0,Vulkan1 " in cfg["models"]["big-Q4_K_M"]["cmd"]
 
     def test_params_device_wins(self, tmp_state_dir):
-        cfg, _ = run_sync(tmp_state_dir, [gguf("own", gpu="b50", params={"dev": "Vulkan0"})])
+        cfg, _ = run_sync(tmp_state_dir, [gguf("own", gpu="card2", params={"dev": "Vulkan0"})])
         cmd = cfg["models"]["own-Q4_K_M"]["cmd"]
         assert "--device" not in cmd
         assert "-dev Vulkan0" in cmd
@@ -97,7 +97,7 @@ class TestLlamaPlacement:
         assert "--metrics" not in cfg["models"]["b-Q4_K_M"]["cmd"]
 
     def test_no_gpus_keeps_old_config(self, tmp_state_dir):
-        cfg, _ = run_sync(tmp_state_dir, [gguf("a", gpu="b50"), gguf("b")], gpus={})
+        cfg, _ = run_sync(tmp_state_dir, [gguf("a", gpu="card2"), gguf("b")], gpus={})
         assert "--device" not in cfg["models"]["a-Q4_K_M"]["cmd"]
         assert "routing" not in cfg
 
@@ -109,7 +109,7 @@ class TestLlamaPlacement:
 class TestMatrixRouting:
     def test_one_model_per_gpu_and_all_alone(self, tmp_state_dir):
         cfg, _ = run_sync(tmp_state_dir, [
-            gguf("r1", gpu="r9700"), gguf("r2", gpu="r9700"), gguf("b1", gpu="b50"), gguf("both"),
+            gguf("r1", gpu="r9700"), gguf("r2", gpu="r9700"), gguf("b1", gpu="card2"), gguf("both"),
         ])
         matrix = cfg["routing"]["router"]["settings"]["matrix"]
         assert cfg["routing"]["router"]["use"] == "matrix"
@@ -138,7 +138,7 @@ class TestRadiance:
         assert os.path.islink(tmp_state_dir / "qwen27.rad")
 
     def test_shares_r9700_with_llama_configs(self, tmp_state_dir):
-        cfg, _ = run_sync(tmp_state_dir, [rad("qwen27"), gguf("r1", gpu="r9700"), gguf("b1", gpu="b50")])
+        cfg, _ = run_sync(tmp_state_dir, [rad("qwen27"), gguf("r1", gpu="r9700"), gguf("b1", gpu="card2")])
         matrix = cfg["routing"]["router"]["settings"]["matrix"]
         assert matrix["vars"] == {"m0": "qwen27", "m1": "r1-Q4_K_M", "m2": "b1-Q4_K_M"}
         assert matrix["sets"] == {"gpus": "(m0 | m1) & (m2)"}
@@ -168,12 +168,14 @@ class TestRadiance:
     @patch("backend.sync.docker_sdk")
     def test_restart_stops_radiance_first(self, mock_docker):
         client = MagicMock()
-        running = MagicMock()
-        client.containers.list.return_value = [running]
+        rad_box, strata_box = MagicMock(), MagicMock()
+        client.containers.list.side_effect = lambda filters: {
+            "llm-model-manager.radiance=1": [rad_box], "llm-model-manager.strata=1": [strata_box],
+        }[filters["label"]]
         mock_docker.from_env.return_value = client
         restart_llama_swap()
-        client.containers.list.assert_called_once_with(filters={"label": "llm-model-manager.radiance=1"})
-        running.stop.assert_called_once_with(timeout=60)
+        rad_box.stop.assert_called_once_with(timeout=60)
+        strata_box.stop.assert_called_once_with(timeout=120)
         client.containers.get.return_value.restart.assert_called_once()
 
 
@@ -208,12 +210,14 @@ def setup_req(**kw):
 class TestValidatePlacement:
     @pytest.fixture(autouse=True)
     def gpus(self):
+        # dev.sh test loads .env, so pin every backend setting get_gpus reports.
         with patch("backend.config.GPUS", GPUS), patch("backend.config.RADIANCE_GPU", "r9700"), \
-                patch("backend.config.MODELS_HOST", "/opt/models"):
+                patch("backend.config.MODELS_HOST", "/opt/models"), \
+                patch("backend.config.STRATA_DATA_HOST", ""), patch("backend.config.STRATA_GPU", ""):
             yield
 
     def test_radiance_forced_onto_its_gpu(self):
-        req = setup_req(backend="radiance", quant="q.rad", gpu="b50", mmproj="F16")
+        req = setup_req(backend="radiance", quant="q.rad", gpu="card2", mmproj="F16")
         validate_placement(req)
         assert (req.gpu, req.mmproj) == ("r9700", "")
 
@@ -237,6 +241,7 @@ class TestValidatePlacement:
     @pytest.mark.asyncio
     async def test_get_gpus(self):
         assert await get_gpus() == {
-            "gpus": [{"name": "r9700", "device": "Vulkan0"}, {"name": "b50", "device": "Vulkan1"}],
+            "gpus": [{"name": "r9700", "device": "Vulkan0"}, {"name": "card2", "device": "Vulkan1"}],
             "radiance": {"enabled": True, "gpu": "r9700"},
+            "strata": {"enabled": False, "gpu": "all"},
         }

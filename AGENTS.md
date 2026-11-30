@@ -29,14 +29,11 @@ export MODELS=/path/to/models HF_TOKEN=hf_...
 ./up.sh
 # Or pick a backend explicitly
 LLAMA_BACKEND=vulkan ./up.sh
-LLAMA_BACKEND=sycl ./up.sh
-LLAMA_BACKEND=openvino ./up.sh
 ```
 
-- `up.sh` uses `LLAMA_BACKEND` env var to pick the compose override: `cuda`, `vulkan`, `sycl`.
+- `up.sh` uses `LLAMA_BACKEND` env var to pick the compose override: `cuda`, `vulkan`.
 - Default compose file: `docker-compose.yml` + chosen override. llama-swap Dockerfile is set via `LLAMA_DOCKERFILE` env var (default: `Dockerfile.llama.cuda`).
 - **Do not** run `docker compose up` directly — always use `up.sh` so the backend flag is applied consistently.
-- **`up.sh` bugs**: SYCL override path is `compose.sycl.yml` (missing `docker-` prefix). `openvino` backend falls through to the error case — no case arm for it despite `docker-compose.openvino.yml` existing.
 - **Tests**: `./dev.sh test` runs pytest locally (no Docker). 127 tests: 94 backend (config, models, state, cache, hf_hub, sync, websocket, api) + 33 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket).
 - **Dev mode**: `./dev.sh dev` starts the container with selective source mounts via `docker-compose.dev.yml` (preserves compiled CSS, adds `--reload`). Backend path fixed: `COPY src/backend/ ./backend` (was overwriting `/app/`).
 
@@ -46,7 +43,7 @@ LLAMA_BACKEND=openvino ./up.sh
 | `MODELS` | Host volume mounted as `/models` inside containers |
 | `HF_TOKEN` | HuggingFace token for gated models |
 | `LOG_LEVEL` | Python log level (default: INFO) |
-| `LLAMA_BACKEND` | GPU backend: `cuda`, `vulkan`, `sycl`, `openvino` |
+| `LLAMA_BACKEND` | GPU backend: `cuda`, `vulkan` |
 | `LLAMA_DOCKERFILE` | llama-swap Dockerfile path (default: `Dockerfile.llama.cuda`) |
 | `LLAMA_SWAP_CONTAINER` | llama-swap container name (default: `llama-swap`) |
 
@@ -68,6 +65,22 @@ LLAMA_BACKEND=openvino ./up.sh
 - `restart_llama_swap` stops containers labelled `llm-model-manager.radiance=1` first: they are siblings, not children.
 - Tests: `src/backend/tests/test_gpu_radiance.py`.
 
+## Strata backend
+- `backend: strata` configs run [Strata](https://github.com/Niko1221/Strata) (AMD HIP) as a sibling container from llama-swap (`strata_entry` in `sync.py`), like radiance. Strata downloads and prepares its own model, so a strata config names a saved Strata **preset**, not a HF repo: no snapshot lookup, no download, `repo`/`revision` empty.
+- Register one with `POST /api/strata` (`{"name", "preset", "label"}`); the HF form (`/api/setup`, `BACKENDS`) does not take it. UI cards show Delete only.
+- Needs `docker-compose.strata.yml` in `COMPOSE_FILE`: `STRATA_DATA_HOST` (host path of Strata's `/data`, default `${MODELS}/strata`), `STRATA_IMAGE`, `STRATA_GPU`, `STRATA_GROUPS`. Unset `STRATA_DATA_HOST` turns the backend off.
+- The preset is made once by `/etc/komodo/stacks/strata/prepare.sh` (keyless: llama-swap can't add an Authorization header; `STRATA_ALLOWED_HOSTS=*` because llama-swap passes the client's Host through). The container publishes no port.
+- `restart_llama_swap` stops `llm-model-manager.strata=1` containers too (`docker stop -t 120`: the engine drains on SIGTERM).
+- **Strata Settings panel** (`src/backend/strata.py`, `src/frontend/js/strata.js`): `GET /api/strata/presets` reads the presets with a one-off `strata launch --list-presets` container (api_key is never returned); `POST /api/strata/apply` stops the served Strata model and starts `strata launch --preset P ... --save-preset P` in a container named `strata-prepare` (the same name prepare.sh uses, so one run at a time); `GET /api/strata/job` gives its state and log tail. The llama-swap entry waits while `strata-prepare` runs. Advanced settings go through `--set KEY=VALUE` (merged into the preset's `extra`; `off` removes a flag).
+- Tests: `src/backend/tests/test_strata.py`, `test_strata_settings.py`.
+
+## GPU power limits
+- `src/backend/power.py` + `src/frontend/js/power.js`: the "GPU Power Limit" panel sets each card's hwmon `power1_cap` (microwatts) via `GET/POST /api/power` (`{"gpu": "r9700", "watts": 210}`; `watts: null` resets to `power1_cap_default`).
+- Needs `docker-compose.power.yml` in `COMPOSE_FILE`: mounts host `/sys` rw at `/host/sys` (`POWER_SYSFS`) and passes `GPU_PCI`. Cards are found by PCI address, not `cardN`.
+- Only cards that report `power1_cap_min`/`max` are writable (amdgpu R9700: 210-300 W); a card with `power1_cap` alone shows read-only.
+- Caps reset on reboot; chosen values live in `/models/served/power.json` and are re-applied in the lifespan hook.
+- Tests: `src/backend/tests/test_power.py` (fake sysfs tree).
+
 ## RPC Mode
 
 Toggle via `/api/rpc_mode` — only models with `"rpc": true` in their params are synced when RPC mode is active. Filtered view in the UI shows RPC or Local configs based on the toggle state.
@@ -87,7 +100,5 @@ The inline JS (~700 lines) has been modularized into 9 files loaded via `<script
 ## llama-swap backends
 - `Dockerfile.llama.cuda` — NVIDIA CUDA (default)
 - `Dockerfile.llama.vulkan` — Vulkan
-- `Dockerfile.llama.sycl` — Intel SYCL
-- `Dockerfile.llama.openvino` — OpenVINO
 
 Each backend has a matching `docker-compose.<backend>.yml` override for GPU device reservations.

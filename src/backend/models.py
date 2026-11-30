@@ -1,3 +1,5 @@
+from typing import Optional, Union
+
 from pydantic import BaseModel
 
 
@@ -13,6 +15,25 @@ class ModelSetup(BaseModel):
     gpu: str = "all"  # a GPUS name, or "all"
 
 
+class StrataSetup(BaseModel):
+    name: str  # the llama-swap model id
+    preset: str  # a Strata preset saved by stacks/strata/prepare.sh
+    label: str = ""  # shown in the UI, e.g. "Qwen3.8-Flash-Next IQ3_XXS"
+
+
+class StrataApply(BaseModel):
+    preset: str
+    # None / left out: keep what the preset has.
+    context: Optional[Union[str, int]] = None  # e.g. "128k" or 131072
+    parallel: Optional[int] = None  # 1-8
+    vision: Optional[str] = None  # off | on | gpu | cpu
+    kv: Optional[str] = None  # int8 | q4_0 | k8v4 | fp16
+    drafting: Optional[str] = None  # auto | mtp | dflash2 | off
+    tune: Optional[str] = None  # quick | thorough | skip
+    retune: bool = False
+    extra: dict = {}  # Advanced: engine flag or STRATA_* variable -> value ("off" removes a flag)
+
+
 class RevisionDeleteReq(BaseModel):
     repo: str
     revision: str
@@ -20,3 +41,8 @@ class RevisionDeleteReq(BaseModel):
 
 class RpcModeReq(BaseModel):
     enabled: bool
+
+
+class PowerLimitReq(BaseModel):
+    gpu: str  # a GPU_PCI name, e.g. "r9700"
+    watts: Optional[int] = None  # None resets the card to its factory default

@@ -23,6 +23,5 @@ services:
     environment:
       - GPU_PCI=${GPU_PCI:-}
       - GPUS=${GPUS:-}
-      - GPU_VRAM_MIB=${GPU_VRAM_MIB:-}
       - RADIANCE_GPU=${RADIANCE_GPU:-}
       - LLAMA_SWAP=http://llama-swap:8080

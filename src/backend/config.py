@@ -11,7 +11,7 @@ LLAMA_SWAP_CONTAINER = os.environ.get("LLAMA_SWAP_CONTAINER", "llama-swap")
 
 # --- GPUs ---
 def parse_gpus(spec: str) -> dict:
-    """'r9700:Vulkan0,b50:Vulkan1' -> {'r9700': 'Vulkan0', 'b50': 'Vulkan1'}, in order.
+    """'r9700:Vulkan0,card2:Vulkan1' -> {'r9700': 'Vulkan0', 'card2': 'Vulkan1'}, in order.
     The value is the llama.cpp device name (`llama-server --list-devices`)."""
     gpus = {}
     for item in spec.split(","):
@@ -34,7 +34,8 @@ GPUS = parse_gpus(os.environ.get("GPUS", ""))
 # --- Backends ---
 BACKEND_LLAMA = "llama"
 BACKEND_RADIANCE = "radiance"
-BACKENDS = (BACKEND_LLAMA, BACKEND_RADIANCE)
+BACKEND_STRATA = "strata"
+BACKENDS = (BACKEND_LLAMA, BACKEND_RADIANCE)  # what /api/setup (the HF download form) accepts
 
 # radiance runs as a sibling container that llama-swap starts through the docker socket, so its
 # volume must name the HOST path of /models. Leaving MODELS_HOST unset turns the backend off.
@@ -46,6 +47,16 @@ RADIANCE_PORT = 8000
 RADIANCE_LABEL = "llm-model-manager.radiance"
 LLAMA_NET = os.environ.get("LLAMA_NET", "llm-llama-net")
 RADIANCE_EXT = ".rad"
+
+# Strata (https://github.com/Niko1221/Strata) also runs as a sibling container. Strata downloads and
+# prepares its own model into STRATA_DATA_HOST (the host folder of its /data, see stacks/strata/
+# prepare.sh), so a strata config names a saved Strata preset, not a HF repo. Unset: backend off.
+STRATA_DATA_HOST = os.environ.get("STRATA_DATA_HOST", "")
+STRATA_IMAGE = os.environ.get("STRATA_IMAGE", "ghcr.io/niko1221/strata:0.2.13-rocm-gfx120x")
+STRATA_GPU = os.environ.get("STRATA_GPU", "")  # the GPUS entry Strata runs on (it needs the card to itself)
+STRATA_GROUPS = [g.strip() for g in os.environ.get("STRATA_GROUPS", "").split(",") if g.strip()]  # host render/video GIDs
+STRATA_PORT = 8080
+STRATA_LABEL = "llm-model-manager.strata"
 
 # --- Patterns ---
 QUANT_REGEX = r'[-._]((?:UD-)?[A-Za-z]*Q[0-9][A-Za-z0-9_]*|BF16|F16|F32|MXFP4_MOE)(?:-\d{5}-of-\d{5})?\.gguf$'

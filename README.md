@@ -14,9 +14,8 @@ Open `http://localhost:8000` → deploy a model → it appears at `http://localh
 ## Backends
 
 ```bash
-LLAMA_BACKEND=vulkan ./up.sh   # AMD/Intel Vulkan
-LLAMA_BACKEND=sycl ./up.sh     # Intel SYCL
-LLAMA_BACKEND=openvino ./up.sh # Intel OpenVINO
+LLAMA_BACKEND=vulkan ./up.sh   # AMD Vulkan
+LLAMA_BACKEND=cuda ./up.sh     # NVIDIA CUDA (default)
 ```
 
 ## How It Works
@@ -37,7 +36,7 @@ State is persisted in `/models/served/state.json`. Model cache lives at `/models
 | `MODELS` | *(required)* | Host path mounted as `/models` |
 | `HF_TOKEN` | *(required)* | HuggingFace token for gated models |
 | `LOG_LEVEL` | `INFO` | Python log level |
-| `LLAMA_BACKEND` | `cuda` | GPU backend: `cuda`, `vulkan`, `sycl`, `openvino` |
+| `LLAMA_BACKEND` | `cuda` | GPU backend: `cuda`, `vulkan` |
 | `LLAMA_DOCKERFILE` | `Dockerfile.llama.cuda` | llama-swap Dockerfile to use |
 
 ## API
@@ -59,7 +58,7 @@ State is persisted in `/models/served/state.json`. Model cache lives at `/models
 Name your cards in `.env` with their llama.cpp device names (`llama-server --list-devices`):
 
 ```bash
-GPUS=r9700:Vulkan0,b50:Vulkan1
+GPUS=r9700:Vulkan0,card2:Vulkan1
 ```
 
 The deploy form then gets a **GPU** choice per config: one card, or *All GPUs*. llama-server is
@@ -85,6 +84,24 @@ Pick **radiance** as the backend (a repo of `.rad` files only selects it by itse
 `llm-llama-net` network and stops it on swap, so a radiance config and llama.cpp configs share its
 card the same way llama.cpp configs do. The override mounts the docker socket into llama-swap,
 which gives it root on the host.
+
+## Strata Backend
+
+[Strata](https://github.com/Niko1221/Strata) runs Qwen3.8-Flash-Next packs on AMD cards (HIP). Strata downloads and
+prepares its own model, so prepare a preset first (`/etc/komodo/stacks/strata/prepare.sh`), then add
+`docker-compose.strata.yml` to `COMPOSE_FILE` and register the preset:
+
+```bash
+STRATA_GPU=r9700   # the GPUS entry Strata runs on (data dir: STRATA_DATA, default ${MODELS}/strata)
+curl -X POST http://localhost:8000/api/strata -H 'Content-Type: application/json' \
+  -d '{"name": "Qwen3.8-Flash-Next-IQ3_XXS-Strata", "preset": "llm", "label": "IQ3_XXS"}'
+```
+
+The **Strata Settings** panel shows each preset's choices (context, parallel requests, pictures, KV format, drafter,
+tuning, advanced engine settings) and applies changes: it stops the model, saves the preset and starts it once to check.
+
+llama-swap starts it as a sibling container on `llm-llama-net` (the override mounts the docker socket into llama-swap,
+which gives it root on the host) and stops it on swap.
 
 ## RPC Mode
 

@@ -9,8 +9,7 @@ case "${1:-help}" in
     case "$BACKEND" in
       vulkan) OVERRIDE="docker-compose.vulkan.yml" ;;
       cuda)   OVERRIDE="docker-compose.cuda.yml" ;;
-      sycl)   OVERRIDE="docker-compose.sycl.yml" ;;
-      *)      echo "Unknown LLAMA_BACKEND: $BACKEND (expected 'cuda', 'vulkan' or 'sycl')"; exit 1 ;;
+      *)      echo "Unknown LLAMA_BACKEND: $BACKEND (expected 'cuda' or 'vulkan')"; exit 1 ;;
     esac
     echo "Starting dev with backend: $BACKEND"
     docker compose -f docker-compose.yml -f docker-compose.dev.yml -f "$OVERRIDE" up --build -d

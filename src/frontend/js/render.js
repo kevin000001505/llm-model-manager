@@ -72,7 +72,7 @@ const Render = (() => {
                         ${placementBadge}
                         ${statusBadge}
                     </h3>
-                    <p class="text-xs text-gray-500 mb-3 font-mono mt-1 truncate">Repo: ${Utils.escapeHtml(repo)}</p>
+                    <p class="text-xs text-gray-500 mb-3 font-mono mt-1 truncate">${conf.backend === "strata" ? "Strata preset (stacks/strata)" : `Repo: ${Utils.escapeHtml(repo)}`}</p>
                     <div class="flex flex-wrap mt-2">${paramsHtml}</div>
                 </div>
                 ${buttons}
@@ -83,10 +83,10 @@ const Render = (() => {
 
     // Which engine and card a config runs on; nothing for the plain llama.cpp-on-all-GPUs default.
     function buildPlacementBadge(conf) {
-        const isRadiance = conf.backend === "radiance";
+        const engine = conf.backend === "radiance" || conf.backend === "strata" ? conf.backend : "";
         const gpu = conf.gpu && conf.gpu !== "all" ? conf.gpu : "";
-        if (!isRadiance && !gpu) return "";
-        const label = [isRadiance ? "radiance" : "", gpu].filter(Boolean).join(" · ");
+        if (!engine && !gpu) return "";
+        const label = [engine, gpu].filter(Boolean).join(" · ");
         return `<span class="text-xs bg-purple-900 text-purple-300 px-2 py-0.5 rounded border border-purple-700 font-mono tracking-wider shadow-sm">${Utils.escapeHtml(label)}</span>`;
     }
 
@@ -147,6 +147,13 @@ const Render = (() => {
                 <div class="flex gap-2">
                     <button onclick="editConfig('${name}')" class="bg-yellow-600 hover:bg-yellow-500 text-white text-xs py-1 px-3 rounded w-full">Edit</button>
                     <button onclick="deleteConfig('${name}')" class="bg-red-600 hover:bg-red-500 text-white text-xs py-1 px-3 rounded w-full">Delete</button>
+                </div>`;
+        }
+        // Strata configs come from a prepared preset (stacks/strata/prepare.sh), not the HF form.
+        if (conf.backend === "strata") {
+            return `
+                <div class="flex flex-col gap-2 ml-4 min-w-[80px]">
+                    <button onclick="deleteConfig('${name}')" class="bg-red-600 hover:bg-red-500 text-white text-xs py-1 px-3 rounded shadow transition">Delete</button>
                 </div>`;
         }
         if (!isDownloading) {
@@ -238,7 +245,7 @@ const Render = (() => {
                 <div class="flex justify-between items-start gap-2">
                     <div class="flex flex-col gap-1.5 cursor-pointer file-expand-icon text-gray-400 flex-1 min-w-0" onclick="toggleStorageDetails('${blockId}')">
                         <div class="flex items-center gap-2 flex-wrap">
-                            <span class="text-xs bg-gray-700 text-gray-300 px-2 py-0.5 rounded border border-gray-600 font-mono" title="${Utils.escapeHtml(rev.sha)}">${Utils.escapeHtml(rev.short_sha)}</span>
+                            <span class="text-xs bg-gray-700 text-gray-300 px-2 py-0.5 rounded border border-gray-600 font-mono max-w-full truncate" title="${Utils.escapeHtml(rev.sha)}">${Utils.escapeHtml(rev.short_sha)}</span>
                             ${refs}
                             <span class="text-sm font-mono text-gray-300">${Utils.escapeHtml(rev.size_str)}</span>
                             <span class="text-xs">${isExpanded ? "\u25B2" : "\u25BC"}</span>
