@@ -2,7 +2,9 @@
 
 ## Architecture
 - **Modular app**: `src/backend/` (FastAPI) + `src/frontend/` (vanilla HTML/CSS/JS). No lint/typecheck config.
-- **Test suite**: 127 tests across 9 test files — all passing. Run with `./dev.sh test` (no Docker).
+- **Test suite**: 225 tests — 192 backend + 33 frontend E2E. Run with `./dev.sh test` (no Docker).
+  The frontend tests need `src/frontend/static/output.css` to exist, so they error out in a
+  fresh clone until the Tailwind CSS is built; the backend tests stand alone.
 - **Two-container deployment**: `llm-model-manager` (API/UI) + `llama-swap` (llama-server proxy).
 - **State**: `/models/served/state.json` + `config.yaml`. **Cache**: `/models/.cache` (HF cache).
 - **Frontend CSS**: compiled from `input.css` → `static/output.css` via Tailwind standalone CLI (no Node.js). Rebuild: `./tailwindcss-linux-x64 -i ./input.css -o ./static/output.css --minify`.
@@ -34,7 +36,7 @@ LLAMA_BACKEND=vulkan ./up.sh
 - `up.sh` uses `LLAMA_BACKEND` env var to pick the compose override: `cuda`, `vulkan`.
 - Default compose file: `docker-compose.yml` + chosen override. llama-swap Dockerfile is set via `LLAMA_DOCKERFILE` env var (default: `Dockerfile.llama.cuda`).
 - **Do not** run `docker compose up` directly — always use `up.sh` so the backend flag is applied consistently.
-- **Tests**: `./dev.sh test` runs pytest locally (no Docker). 127 tests: 94 backend (config, models, state, cache, hf_hub, sync, websocket, api) + 33 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket).
+- **Tests**: `./dev.sh test` runs pytest locally (no Docker). 225 tests: 192 backend (api, cache, config, download, gpu_radiance, hf_hub, models, power, state, strata, strata_settings, sync, ui_assets, websocket) + 33 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket). Run just the backend with `.venv/bin/python -m pytest src/backend/tests -q` when the compiled CSS is absent.
 - **Dev mode**: `./dev.sh dev` starts the container with selective source mounts via `docker-compose.dev.yml` (preserves compiled CSS, adds `--reload`). Backend path fixed: `COPY src/backend/ ./backend` (was overwriting `/app/`).
 
 ## Key paths & env
@@ -53,6 +55,18 @@ LLAMA_BACKEND=vulkan ./up.sh
 - **Auto-prune**: on startup and after config deletion, unreferenced cache revisions are deleted automatically.
 - **RPC mode**: toggle via `/api/rpc_mode` — only models with matching `rpc` param are synced.
 - **llama-swap restarts** happen asynchronously after every config change (in a background thread).
+- **llama.cpp pin**: `LLAMA_CPP_REF` in `docker-compose.yml` is the single source of truth
+  (now `bd9a15f6`, 2026-12-04, for Qwen4/Engram). It sat at `d2462f8f` (2026-06-09) for months
+  because `e95dae18` (#24086) regressed dense non-MTP `qwen35` loading; that is believed fixed
+  upstream but unverified here, so load a plain `Qwen3.6-27B` after any image rebuild.
+- **No web UI stage**: the Dockerfiles do not build llama-server's embedded chat app
+  (`LLAMA_BUILD_UI` defaults OFF). Upstream moved its source from `tools/ui` to a top-level
+  `ui/apps/chat` monorepo, so the old Node pre-build stage was removed from
+  `Dockerfile.llama.vulkan`; don't reintroduce a `tools/ui` build when bumping the pin.
+- **Qwen4 Engram**: the n-gram table (`per_layer_token_embd.weight`) is read from disk on
+  demand via `-lzm/--lazy-mode` (default `auto` = lazy above 4 GiB). Always host-gathered, so
+  `ngl`/`ot`/`ncmoe` can't move it to VRAM. In params JSON use `"lazy-mode"`, not `"lzm"`
+  (not in `LLAMA_SHORT_FLAGS`).
 - **Quant regex** (`QUANT_REGEX`) drives file matching for GGUF variants and mmproj files. Changing it requires cache re-scan.
 - **Tests mock module-level imports**: fixtures patch `backend.state`, `backend.cache`, `backend.sync`, `backend.config` attributes. API tests patch `backend.api.HfApi` (where it's imported in-function) and `backend.api.sync_system` (to avoid deep `os.path` mocking).
 - **Sync tests** create mock cache objects matching `scan_cache_dir` return structure: `repos` → `repo_id`, `revisions` → `commit_hash`, `files` → `file_name`/`file_path`/`size_on_disk`.

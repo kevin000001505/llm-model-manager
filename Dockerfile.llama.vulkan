@@ -1,20 +1,4 @@
 ARG UBUNTU_VERSION=26.04
-ARG NODE_VERSION=24
-
-# Stage 0: Build web UI assets
-FROM docker.io/node:$NODE_VERSION AS web
-
-WORKDIR /app/tools/ui
-
-ARG LLAMA_CPP_REF
-RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
-RUN git clone https://github.com/ggml-org/llama.cpp.git /tmp/llama && \
-    cd /tmp/llama && git checkout "${LLAMA_CPP_REF}" && \
-    cp package.json package-lock.json /app/tools/ui/ 2>/dev/null || true
-
-# Fallback: clone repo UI source directly if package files aren't separated
-RUN cd /tmp/llama/tools/ui && npm ci && npm run build && \
-    mkdir -p /app/tools/ui/dist && cp -r dist/* /app/tools/ui/dist/
 
 # Stage 1: Build llama-server with Vulkan support
 FROM ubuntu:$UBUNTU_VERSION AS builder
@@ -37,9 +21,11 @@ WORKDIR /app
 ARG LLAMA_CPP_REF
 RUN git clone https://github.com/ggml-org/llama.cpp.git . && git checkout "${LLAMA_CPP_REF}"
 
-# Inject pre-built web UI
-COPY --from=web /app/tools/ui/dist tools/ui/dist
-
+# llama-server's embedded chat app is NOT built: CMake's LLAMA_BUILD_UI defaults to OFF
+# and this stack serves its own frontend plus llama-swap's UI. Upstream moved the UI
+# source out of tools/ui into a top-level ui/apps/chat monorepo, so the Node stage that
+# used to pre-build tools/ui/dist no longer applies. Add -DLLAMA_BUILD_UI=ON (and Node
+# to this stage) only if you want llama-server's own chat page.
 RUN cmake -B build \
     -DGGML_NATIVE=OFF \
     -DGGML_VULKAN=ON \
