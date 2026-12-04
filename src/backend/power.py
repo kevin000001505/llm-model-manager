@@ -1,6 +1,6 @@
 """GPU power limits through hwmon sysfs (amdgpu's power1_cap, in microwatts).
 
-The host's /sys is bind-mounted read-write at POWER_SYSFS (docker-compose.power.yml), and each
+The host's /sys is bind-mounted read-write at POWER_SYSFS (docker-compose.yml), and each
 card is found by its PCI address from GPU_PCI, so card renumbering across reboots doesn't matter.
 A card is controllable when its hwmon exposes power1_cap plus power1_cap_min/max (amdgpu does);
 a card that exposes power1_cap alone is shown read-only.
@@ -128,7 +128,7 @@ def set_limit(name: str, watts) -> dict:
         raise LookupError(f"Unknown GPU '{name}' (GPU_PCI has: {', '.join(gpu_pci()) or 'none'}).")
     g = read_gpu(name, pci)
     if not g["available"]:
-        raise LookupError(f"No hwmon power1_cap for {name} at {pci} under {sysfs_root()}; is docker-compose.power.yml in COMPOSE_FILE?")
+        raise LookupError(f"No hwmon power1_cap for {name} at {pci} under {sysfs_root()}; is the host's /sys mounted there and is {pci} the right address?")
     if not g["controllable"]:
         raise ValueError(f"{name} ({g.get('driver') or 'unknown driver'}) does not report a power cap range; refusing to write.")
 

@@ -1,7 +1,7 @@
-# GPU power limits from the UI (src/backend/power.py). Add to COMPOSE_FILE.
-# The app writes the card's hwmon power1_cap (amdgpu, in microwatts), so it needs the host's
-# /sys read-write. The container already holds the docker socket, so this adds no real privilege.
-# Cards are found by PCI address from GPU_PCI (name:pci,...), the same variable the exporter uses.
+# Kept only so an existing COMPOSE_FILE that names this file still resolves: docker-compose.yml
+# now carries the GPU power-limit wiring itself (GPU_PCI, POWER_SYSFS, /sys:/host/sys:rw), so
+# this file repeats those same values and changes nothing. Nothing new needs to add it, and it
+# can go once no deployment lists it.
 services:
   llm-model-manager:
     environment:
