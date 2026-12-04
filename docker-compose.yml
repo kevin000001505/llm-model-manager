@@ -14,12 +14,23 @@ services:
     environment:
       - HF_TOKEN=${HF_TOKEN}
       - GPUS=${GPUS:-}
+      # GPU power limits (src/backend/power.py): the app writes each card's hwmon power1_cap
+      # under POWER_SYSFS, and finds the card by PCI address from GPU_PCI (name:pci,...), the
+      # same variable the exporter uses. Leave GPU_PCI unset and the power panel lists no
+      # cards. This is part of the base compose on purpose: it used to live in
+      # docker-compose.power.yml, and a deployment that left that file out of COMPOSE_FILE
+      # silently lost its saved caps on restart.
+      - GPU_PCI=${GPU_PCI:-}
+      - POWER_SYSFS=/host/sys
       # - LOG_LEVEL=DEBUG # Uncomment for verbose logging
     ports:
       - "8000:8000"
     volumes:
       - ${MODELS}:/models
       - /var/run/docker.sock:/var/run/docker.sock
+      # Writing power1_cap needs the host's /sys read-write. The container already holds the
+      # docker socket, so this adds no real privilege.
+      - /sys:/host/sys:rw
     command: ["uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8000"]
     logging:
       driver: "json-file"

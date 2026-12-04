@@ -100,7 +100,7 @@ LLAMA_BACKEND=vulkan ./up.sh
 
 ## GPU power limits
 - `src/backend/power.py` + `src/frontend/js/power.js`: the "GPU Power Limit" panel sets each card's hwmon `power1_cap` (microwatts) via `GET/POST /api/power` (`{"gpu": "r9700", "watts": 210}`; `watts: null` resets to `power1_cap_default`).
-- Needs `docker-compose.power.yml` in `COMPOSE_FILE`: mounts host `/sys` rw at `/host/sys` (`POWER_SYSFS`) and passes `GPU_PCI`. Cards are found by PCI address, not `cardN`.
+- Wired up by `docker-compose.yml` itself: host `/sys` rw at `/host/sys` (`POWER_SYSFS`) plus `GPU_PCI`. Cards are found by PCI address, not `cardN`. Set `GPU_PCI` or the panel lists no cards. (`docker-compose.power.yml` is a leftover no-op, kept for `COMPOSE_FILE` lists that still name it.)
 - Only cards that report `power1_cap_min`/`max` are writable (amdgpu R9700: 210-300 W); a card with `power1_cap` alone shows read-only.
 - Caps reset on reboot; chosen values live in `/models/served/power.json` and are re-applied in the lifespan hook.
 - Tests: `src/backend/tests/test_power.py` (fake sysfs tree).
