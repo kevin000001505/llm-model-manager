@@ -98,7 +98,16 @@ async def lifespan(app: FastAPI):
 
 
 # --- App ---
-app = FastAPI(title="Local LLM Model Manager", lifespan=lifespan)
+# telemetry off: FastAPI's native OTel middleware is on by default and calls
+# opentelemetry._logs.get_logger() with positional args that opentelemetry-api 1.46
+# turned keyword-only, so every request 500s with a TypeError. This app exports no
+# traces anyway (metrics come from exporter/exporter.py), so skip the middleware
+# outright rather than depending on which opentelemetry-api version resolves.
+app = FastAPI(
+    title="Local LLM Model Manager",
+    lifespan=lifespan,
+    telemetry={"tracing": False, "metrics": False, "logs": False},
+)
 _frontend_dir = os.path.join(os.path.dirname(__file__), "..", "frontend")
 app.mount("/static", StaticFiles(directory=os.path.join(_frontend_dir, "static")), name="static")
 app.mount("/js", StaticFiles(directory=os.path.join(_frontend_dir, "js")), name="js")

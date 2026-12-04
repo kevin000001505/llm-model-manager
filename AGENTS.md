@@ -2,7 +2,7 @@
 
 ## Architecture
 - **Modular app**: `src/backend/` (FastAPI) + `src/frontend/` (vanilla HTML/CSS/JS). No lint/typecheck config.
-- **Test suite**: 225 tests — 192 backend + 33 frontend E2E. Run with `./dev.sh test` (no Docker).
+- **Test suite**: 227 tests — 194 backend + 33 frontend E2E. Run with `./dev.sh test` (no Docker).
   The frontend tests need `src/frontend/static/output.css` to exist, so they error out in a
   fresh clone until the Tailwind CSS is built; the backend tests stand alone.
 - **Two-container deployment**: `llm-model-manager` (API/UI) + `llama-swap` (llama-server proxy).
@@ -36,7 +36,7 @@ LLAMA_BACKEND=vulkan ./up.sh
 - `up.sh` uses `LLAMA_BACKEND` env var to pick the compose override: `cuda`, `vulkan`.
 - Default compose file: `docker-compose.yml` + chosen override. llama-swap Dockerfile is set via `LLAMA_DOCKERFILE` env var (default: `Dockerfile.llama.cuda`).
 - **Do not** run `docker compose up` directly — always use `up.sh` so the backend flag is applied consistently.
-- **Tests**: `./dev.sh test` runs pytest locally (no Docker). 225 tests: 192 backend (api, cache, config, download, gpu_radiance, hf_hub, models, power, state, strata, strata_settings, sync, ui_assets, websocket) + 33 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket). Run just the backend with `.venv/bin/python -m pytest src/backend/tests -q` when the compiled CSS is absent.
+- **Tests**: `./dev.sh test` runs pytest locally (no Docker). 227 tests: 194 backend (api, app_telemetry, cache, config, download, gpu_radiance, hf_hub, models, power, state, strata, strata_settings, sync, ui_assets, websocket) + 33 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket). Run just the backend with `.venv/bin/python -m pytest src/backend/tests -q` when the compiled CSS is absent.
 - **Dev mode**: `./dev.sh dev` starts the container with selective source mounts via `docker-compose.dev.yml` (preserves compiled CSS, adds `--reload`). Backend path fixed: `COPY src/backend/ ./backend` (was overwriting `/app/`).
 
 ## Key paths & env
@@ -67,6 +67,16 @@ LLAMA_BACKEND=vulkan ./up.sh
   demand via `-lzm/--lazy-mode` (default `auto` = lazy above 4 GiB). Always host-gathered, so
   `ngl`/`ot`/`ncmoe` can't move it to VRAM. In params JSON use `"lazy-mode"`, not `"lzm"`
   (not in `LLAMA_SHORT_FLAGS`).
+- **FastAPI telemetry is switched off** in `app.py` (`telemetry={"tracing": False, "metrics":
+  False, "logs": False}`). It is enabled by default, and fastapi 0.165.1 calls
+  `opentelemetry._logs.get_logger()` with three positional arguments that
+  opentelemetry-api 1.46.0 made keyword-only — a TypeError inside the middleware, before
+  routing, so **every** request and websocket upgrade returns 500, 404s included. Don't
+  drop that kwarg; `tests/test_app_telemetry.py` guards it.
+- **`src/backend/requirements.txt` is pinned** (`==`). It used to be unpinned, so each image
+  rebuild silently re-resolved it — that is how the telemetry break arrived. Bump versions
+  on purpose, one at a time, and rebuild. The `opentelemetry-api<1.46.0` bound is a backstop
+  for the bug above.
 - **Quant regex** (`QUANT_REGEX`) drives file matching for GGUF variants and mmproj files. Changing it requires cache re-scan.
 - **Tests mock module-level imports**: fixtures patch `backend.state`, `backend.cache`, `backend.sync`, `backend.config` attributes. API tests patch `backend.api.HfApi` (where it's imported in-function) and `backend.api.sync_system` (to avoid deep `os.path` mocking).
 - **Sync tests** create mock cache objects matching `scan_cache_dir` return structure: `repos` → `repo_id`, `revisions` → `commit_hash`, `files` → `file_name`/`file_path`/`size_on_disk`.

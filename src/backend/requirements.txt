@@ -1,8 +1,18 @@
-fastapi
-uvicorn
-pydantic
-websockets
-aiofiles
-huggingface_hub[cli,hf_transfer]
-pyyaml
-docker
+# Pinned deliberately: these were unpinned, so every image rebuild re-resolved them.
+# A rebuild in 2026-12 picked up fastapi 0.165.1 + opentelemetry-api 1.46.0, a broken
+# pair (see the opentelemetry-api bound below), and every request 500'd. Bump these on
+# purpose, one at a time, not by accident at deploy time.
+fastapi==0.165.1
+uvicorn==0.55.0
+pydantic==2.14.4
+websockets==17.4
+aiofiles==25.1.0
+huggingface_hub[cli,hf_transfer]==2.6.0
+pyyaml==6.0.4
+docker==7.2.0
+
+# fastapi declares opentelemetry-api>=1.44.0 with no upper bound, but 1.46.0 made
+# opentelemetry._logs.get_logger()'s arguments keyword-only while fastapi 0.165.1 still
+# passes three positionally -> TypeError on every request. 1.45.x keeps the old
+# signature. app.py also turns the telemetry middleware off; this bound is the backstop.
+opentelemetry-api>=1.44.0,<1.46.0
