@@ -68,3 +68,38 @@ services:
     # -watch-config: llm-model-manager rewrites config.yaml at startup too, possibly after
     # llama-swap has read it; reload on change instead of serving the stale copy.
     command: --config /models/served/config.yaml -watch-config
+
+  # GPU + LLM exporter (exporter/exporter.py) for Prometheus on :9835. VRAM per card and per
+  # process, busy time and clocks, and the /metrics of every loaded model (llama-server
+  # --metrics, radiance, Strata) labelled with model, backend and gpu. Part of the base compose
+  # on purpose: it used to live in docker-compose.metrics.yml, and a deployment that left that
+  # file out of COMPOSE_FILE just had no metrics, with nothing to say so.
+  llm-exporter:
+    build:
+      context: exporter
+    image: local/llm-exporter:latest
+    container_name: llm-exporter
+    restart: unless-stopped
+    # VRAM per process is read from /proc/<pid>/fdinfo of every GPU client on the host;
+    # reading another process's fdinfo is a ptrace-read check.
+    pid: host
+    cap_add:
+      - SYS_PTRACE
+    read_only: true
+    # On llama-swap's network: llama-servers are reached at llama-swap:<port> and radiance
+    # containers by name.
+    networks:
+      - llama-net
+    ports:
+      - "9835:9835"
+    environment:
+      - GPU_PCI=${GPU_PCI:-}
+      - GPUS=${GPUS:-}
+      - RADIANCE_GPU=${RADIANCE_GPU:-}
+      - STRATA_GPU=${STRATA_GPU:-}
+      - LLAMA_SWAP=http://llama-swap:8080
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

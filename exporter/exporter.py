@@ -6,13 +6,14 @@ container runs with pid: host). Temperatures, fans and power are left to node-ex
 hwmon collector.
 
 LLM: asks llama-swap which models are loaded and re-exports each one's /metrics
-(llama-server --metrics, radiance) with model, backend and gpu labels. Models that are
+(llama-server --metrics, radiance, Strata) with model, backend and gpu labels. Models that are
 not loaded are never contacted, so a scrape can't start one.
 
 Config (env):
   GPU_PCI          r9700:0000:01:00.0                    card name by PCI address
   GPUS             r9700:Vulkan0                         card name by llama.cpp device
   RADIANCE_GPU     r9700
+  STRATA_GPU       r9700
   LLAMA_SWAP       http://llama-swap:8080
   PORT             9835
 """
@@ -38,10 +39,12 @@ def pairs(env):
 GPU_BY_PCI = {pci: name for name, pci in pairs("GPU_PCI").items()}
 GPU_BY_DEVICE = {dev: name for name, dev in pairs("GPUS").items()}
 RADIANCE_GPU = os.environ.get("RADIANCE_GPU", "")
+STRATA_GPU = os.environ.get("STRATA_GPU", "")
 LLAMA_SWAP = os.environ.get("LLAMA_SWAP", "http://llama-swap:8080")
 PORT = int(os.environ.get("PORT", "9835"))
 TIMEOUT = 3
 
+LABEL = re.compile(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"')
 SAMPLE = re.compile(r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s+(\S+)(\s+\S+)?$")
 UNITS = {"": 1, "B": 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30}
 
@@ -156,6 +159,8 @@ def upstream_url(proxy):
 
 def placement(model):
     cmd = model.get("cmd", "")
+    if "llm-model-manager.strata" in cmd or "strata-" in model.get("proxy", ""):
+        return "strata", STRATA_GPU or RADIANCE_GPU or "all"
     if "radiance" in model.get("proxy", "") or " docker run " in f" {cmd} ":
         return "radiance", RADIANCE_GPU or "all"
     m = re.search(r"--device\s+(\S+)", cmd)
@@ -176,8 +181,11 @@ def relabel(text, extra):
         m = SAMPLE.match(line)
         if not m:
             continue
-        name, labels, value = m.group(1), m.group(2), m.group(3)
-        out.append(f"{name}{{{add}{',' + labels if labels else ''}}} {value}")
+        name, labels, value = m.group(1), m.group(2) or "", m.group(3)
+        # A label we add (Strata's gpu="0") would be a duplicate: keep it as exported_<name>.
+        own = ",".join(f'{"exported_" + k if k in extra else k}="{v}"'
+                       for k, v in LABEL.findall(labels))
+        out.append(f"{name}{{{add}{',' + own if own else ''}}} {value}")
     return out
 
 
@@ -195,8 +203,14 @@ def llm_metrics():
         if model.get("state") != "ready":
             continue
         try:
-            body = fetch(upstream_url(model.get("proxy", "")) + "/metrics")
-            out.extend(relabel(body, labels))
+            base = upstream_url(model.get("proxy", ""))
+            if backend == "strata":
+                # Strata's /metrics is JSON. Its llama.cpp-style page has the speed counters,
+                # its vLLM-style page time to first token and KV cache; the names don't overlap.
+                for path in ("/metrics/prometheus", "/metrics?format=prometheus"):
+                    out.extend(relabel(fetch(base + path), labels))
+            else:
+                out.extend(relabel(fetch(base + "/metrics"), labels))
             out.append(fmt("ai_llm_scrape_ok", labels, 1))
         except Exception:
             out.append(fmt("ai_llm_scrape_ok", labels, 0))
