@@ -116,7 +116,9 @@ curl -X POST http://localhost:8000/api/rpc_mode -H 'Content-Type: application/js
 llama-server is built with MTP speculative decoding. The llama.cpp version is pinned
 via `LLAMA_CPP_REF` (single source of truth in `docker-compose.yml`, overridable in
 `.env`) — bump it to rebuild against a newer commit; changing it busts the cached
-git-clone layer.
+git-clone layer. llama-server's own embedded chat app is not built (CMake's
+`LLAMA_BUILD_UI` stays at its default `OFF`); this stack serves `src/frontend/` plus
+llama-swap's UI.
 
 MTP is **model-specific** — it only works with MTP-prepared GGUFs (e.g. `Qwen3.6-MTP`),
 not arbitrary models. Two distribution patterns:
@@ -137,9 +139,36 @@ not arbitrary models. Two distribution patterns:
 The *Enable MTP* checkbox only wires the flags; it does not validate that the model
 actually carries MTP heads.
 
-> **Pin note:** `LLAMA_CPP_REF` is held at `d2462f8f` deliberately. The next commit
-> (`e95dae18`, #24086) regresses loading of dense non-MTP `qwen35` models (e.g. plain
-> `Qwen3.6-27B`). Re-verify model loading when bumping the pin.
+> **Pin note:** `LLAMA_CPP_REF` is now `bd9a15f6` (2026-12-04), bumped from `d2462f8f`
+> (2026-06-09) to pick up Qwen4 / Engram support. The old pin was held because the commit
+> right after it (`e95dae18`, #24086) regressed loading of dense non-MTP `qwen35` models
+> (e.g. plain `Qwen3.6-27B`). Upstream has carried a maintained Qwen3.6-27B test snapshot
+> since `a8f8294c` (#32845, 2026-11-23), so that regression is believed fixed — but it has
+> **not** been re-verified on this hardware. After any rebuild, load a dense non-MTP
+> `qwen35` model before trusting the stack.
+
+## Qwen4 / Engram (n-gram memory)
+
+Qwen4 keeps a large per-layer-embedding ("Engram") n-gram table in the GGUF as the tensor
+`per_layer_token_embd.weight`. llama.cpp marks it for on-demand reading, so it stays in the
+file on disk and only the rows a batch needs are read:
+
+```
+-lzm, --lazy-mode {on|auto|off}   (env: LLAMA_ARG_LAZY_MODE, default: auto)
+```
+
+`auto` already reads it from disk when the tensor is larger than 4 GiB, so a ~11 GB Engram
+table needs no flag at all. Pass `lazy-mode: on` in a config's parameters JSON to force it
+regardless of size. Notes:
+
+- It requires mmap, which you get even with `--load-mode none`; don't use `-lm mlock` /
+  `mmap+mlock` (mlock deliberately skips lazy tensors anyway).
+- The table is always gathered on the host CPU, so `ngl`, `ot` and `ncmoe` never move it
+  into VRAM. Put the GGUF on NVMe and leave RAM free for page cache — access is a random
+  row gather per token, so it is IOPS-bound, not bandwidth-bound.
+- Use the long flag name in the parameters JSON (`"lazy-mode": "on"`). `lzm` is not in
+  `LLAMA_SHORT_FLAGS`, so `{"lzm": ...}` would render an invalid `--lzm`.
+- Needs `LLAMA_CPP_REF` at `74e7f44` (2026-12-03, PR #33626) or later.
 
 ## CSS (no Node.js)
 

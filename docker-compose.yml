@@ -34,11 +34,17 @@ services:
       args:
         # Single source of truth for the llama.cpp version across all backends.
         # Bump here (or override in .env) to rebuild against a newer commit;
-        # changing it busts the cached git-clone layer. d2462f8f (2026-06-09) has
-        # MTP support (PR #22673) + fixes. NOTE: do NOT advance to the next commit
-        # e95dae18 (#24086) — it regresses loading of dense non-MTP qwen35 models
-        # (e.g. plain Qwen3.6-27B). Bisect-verified; re-check when bumping.
-        LLAMA_CPP_REF: ${LLAMA_CPP_REF:-d2462f8f7ac6d80070a587ffebf6cd73730f4280}
+        # changing it busts the cached git-clone layer. bd9a15f6 (2026-12-04)
+        # carries Qwen4 / Engram support (PR #33626, merged 2026-12-03) and the
+        # --lazy-mode flag its n-gram table needs, plus MTP (PR #22673).
+        # This pin sat at d2462f8f (2026-06-09) because the commit right after it,
+        # e95dae18 (#24086), regressed loading of dense non-MTP qwen35 models
+        # (e.g. plain Qwen3.6-27B) — bisect-verified at the time. Upstream has
+        # carried a maintained Qwen3.6-27B test snapshot since a8f8294c (#32845,
+        # 2026-11-23), so that regression is believed fixed, but it has NOT been
+        # re-verified on this hardware: load a dense non-MTP qwen35 model first
+        # after any rebuild.
+        LLAMA_CPP_REF: ${LLAMA_CPP_REF:-bd9a15f6ad037eb5b7f52af27f86a67e77d2f6ec}
     image: local/llama-swap:${LLAMA_BACKEND:-cuda}
     container_name: llama-swap
     restart: unless-stopped
