@@ -2,7 +2,7 @@
 
 ## Architecture
 - **Modular app**: `src/backend/` (FastAPI) + `src/frontend/` (vanilla HTML/CSS/JS). No lint/typecheck config.
-- **Test suite**: 227 tests — 194 backend + 33 frontend E2E. Run with `./dev.sh test` (no Docker).
+- **Test suite**: 230 tests — 197 backend + 33 frontend E2E. Run with `./dev.sh test` (no Docker).
   The frontend tests need `src/frontend/static/output.css` to exist, so they error out in a
   fresh clone until the Tailwind CSS is built; the backend tests stand alone.
 - **Two-container deployment**: `llm-model-manager` (API/UI) + `llama-swap` (llama-server proxy).
@@ -36,7 +36,7 @@ LLAMA_BACKEND=vulkan ./up.sh
 - `up.sh` uses `LLAMA_BACKEND` env var to pick the compose override: `cuda`, `vulkan`.
 - Default compose file: `docker-compose.yml` + chosen override. llama-swap Dockerfile is set via `LLAMA_DOCKERFILE` env var (default: `Dockerfile.llama.cuda`).
 - **Do not** run `docker compose up` directly — always use `up.sh` so the backend flag is applied consistently.
-- **Tests**: `./dev.sh test` runs pytest locally (no Docker). 227 tests: 194 backend (api, app_telemetry, cache, config, download, gpu_radiance, hf_hub, models, power, state, strata, strata_settings, sync, ui_assets, websocket) + 33 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket). Run just the backend with `.venv/bin/python -m pytest src/backend/tests -q` when the compiled CSS is absent.
+- **Tests**: `./dev.sh test` runs pytest locally (no Docker). 230 tests: 197 backend (api, app_telemetry, cache, config, download, gpu_radiance, hf_hub, models, power, state, strata, strata_settings, sync, ui_assets, websocket) + 33 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket). Run just the backend with `.venv/bin/python -m pytest src/backend/tests -q` when the compiled CSS is absent.
 - **Dev mode**: `./dev.sh dev` starts the container with selective source mounts via `docker-compose.dev.yml` (preserves compiled CSS, adds `--reload`). Backend path fixed: `COPY src/backend/ ./backend` (was overwriting `/app/`).
 
 ## Key paths & env
@@ -85,7 +85,7 @@ LLAMA_BACKEND=vulkan ./up.sh
 ## GPU placement & radiance
 - `GPUS=name:VulkanN,...` (config.py `parse_gpus`) enables per-config placement. `sync.py` adds `--device` and a llama-swap **matrix** routing section (one model per card, `all` configs alone). llama-swap v250 has no `capacity` router, so matrix it is.
 - `backend: radiance` configs serve a `.rad` file (the "quant" is its filename) through `docker run` from llama-swap (`radiance_entry`). Needs `MODELS_HOST` (host path of /models) from `docker-compose.radiance.yml`; without it the backend is off.
-- radiance args go into a single-quoted `sh -c`, so `SAFE_ARG` limits them; `/api/setup` rejects anything else.
+- radiance 2.x rejects the pre-2.0 CLI flags and reads only `--config FILE`. `sync_system` writes `/models/served/<name>.radiance.yaml` (`radiance_config`): flat params → `models.<name>`, `server`/`memory`/`scheduler`/`defaults`/`groups`/`cards` → top level; host/port/model are forced. The model id is the config name, which llama-swap's requests carry. The `docker run` line goes into a single-quoted `sh -c`, so `SAFE_ARG` limits it (radiance config names included).
 - `restart_llama_swap` stops containers labelled `llm-model-manager.radiance=1` first: they are siblings, not children.
 - Tests: `src/backend/tests/test_gpu_radiance.py`.
 

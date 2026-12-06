@@ -13,7 +13,7 @@ from backend.config import BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, GPU_ALL, 
 from backend.hf_hub import get_branches, get_commits, pre_flight_size, resolve_sha
 from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataApply, StrataSetup
 from backend.state import format_bytes, iter_configs, load_state, save_state
-from backend.sync import SAFE_ARG, radiance_args, sync_system
+from backend.sync import SAFE_ARG, radiance_config, sync_system
 from backend.websocket import manager
 
 log = logging.getLogger(__name__)
@@ -344,7 +344,7 @@ async def setup_model(req: ModelSetup, background_tasks: BackgroundTasks):
     validate_placement(req)
     if req.backend == BACKEND_RADIANCE:
         try:
-            radiance_args(params_dict)
+            radiance_config(req.symlink_name, params_dict)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 

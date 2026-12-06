@@ -69,7 +69,8 @@ config runs alone. Without `GPUS`, nothing changes: every config uses every card
 ## radiance Backend
 
 [radiance](https://codeberg.org/StillDeadcode/radiance) serves `.rad` containers (e.g.
-`StillDeadcode/qwen3.8-27b-mxfp4`) on AMD RDNA4 cards. To turn it on, add
+`StillDeadcode/qwen3.8-27b-iq8r-dflash`) on AMD RDNA4 cards. It needs radiance 2.x; 1.x MXFP4
+and block-FP8 containers are refused by 2.x. To turn it on, add
 `docker-compose.radiance.yml` to `COMPOSE_FILE` (or `RADIANCE=1 ./up.sh up`) and set:
 
 ```bash
@@ -79,8 +80,12 @@ VIDEO_GID=44         # getent group video | cut -d: -f3
 ```
 
 Pick **radiance** as the backend (a repo of `.rad` files only selects it by itself), choose the
-`.rad` file, and deploy. The params JSON holds radiance's own flags (`tp`, `max-model-len`,
-`kv-cache-dtype`, ...). llama-swap starts each radiance config as a sibling container on the
+`.rad` file, and deploy. radiance 2.x takes its settings only from a YAML file, so each sync writes
+`/models/served/<name>.radiance.yaml` and starts radiance with `--config` on it. Flat keys in the
+params JSON go into the model's entry (`{"tp": 2, "max-model-len": 131072, "kv-cache-dtype": "i8"}`);
+`server`, `memory`, `scheduler`, `defaults`, `groups` and `cards` keys go to the top level of the file
+(`{"memory": {"gpu-headroom-mib": 512}}`). `server.host`/`port` and the model path are always set by
+the manager. llama-swap starts each radiance config as a sibling container on the
 `llm-llama-net` network and stops it on swap, so a radiance config and llama.cpp configs share its
 card the same way llama.cpp configs do. The override mounts the docker socket into llama-swap,
 which gives it root on the host.

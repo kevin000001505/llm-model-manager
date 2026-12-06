@@ -47,6 +47,7 @@ RADIANCE_PORT = 8000
 RADIANCE_LABEL = "llm-model-manager.radiance"
 LLAMA_NET = os.environ.get("LLAMA_NET", "llm-llama-net")
 RADIANCE_EXT = ".rad"
+RADIANCE_CONFIG_EXT = ".radiance.yaml"  # radiance 2.x reads its settings from this file only
 
 # Strata (https://github.com/Niko1221/Strata) also runs as a sibling container. Strata downloads and
 # prepares its own model into STRATA_DATA_HOST (the host folder of its /data, see stacks/strata/

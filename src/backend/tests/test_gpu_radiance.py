@@ -9,7 +9,7 @@ from backend.api import get_gpus, get_quants, validate_placement
 from backend.config import parse_gpus
 from backend.hf_hub import pre_flight_size
 from backend.models import ModelSetup
-from backend.sync import radiance_args, restart_llama_swap, sync_system
+from backend.sync import radiance_config, restart_llama_swap, sync_system
 
 GPUS = {"r9700": "Vulkan0", "card2": "Vulkan1"}
 
@@ -130,12 +130,24 @@ class TestRadiance:
         assert cmd.startswith("sh -c 'docker rm -f radiance-qwen27 >/dev/null 2>&1; exec docker run ")
         for part in ("--name radiance-qwen27", "--network llm-llama-net", "--device /dev/kfd",
                      "--group-add 992 --group-add 44", "-v /opt/models:/models:ro",
-                     "--model /models/served/qwen27.rad", "--port 8000", "--tp 1 --kv-cache-dtype fp8"):
+                     "stilldeadcode/radiance:latest --config /models/served/qwen27.radiance.yaml >"):
             assert part in cmd
+        # radiance 2.x rejects the pre-2.0 flags: everything goes through --config.
+        assert "--model" not in cmd and "--tp" not in cmd and "--port" not in cmd
         assert entry["cmdStop"] == "docker stop -t 60 radiance-qwen27"
         assert entry["proxy"] == "http://radiance-qwen27:8000"
         assert cfg["healthCheckTimeout"] == 900
         assert os.path.islink(tmp_state_dir / "qwen27.rad")
+        written = yaml.safe_load((tmp_state_dir / "qwen27.radiance.yaml").read_text())
+        assert written == {
+            "server": {"host": "0.0.0.0", "port": 8000},
+            "models": {"qwen27": {"tp": 1, "kv-cache-dtype": "fp8", "model": "/models/served/qwen27.rad"}},
+        }
+
+    def test_stale_radiance_yaml_removed(self, tmp_state_dir):
+        run_sync(tmp_state_dir, [rad("qwen27")])
+        run_sync(tmp_state_dir, [gguf("r1")])
+        assert not (tmp_state_dir / "qwen27.radiance.yaml").exists()
 
     def test_shares_r9700_with_llama_configs(self, tmp_state_dir):
         cfg, _ = run_sync(tmp_state_dir, [rad("qwen27"), gguf("r1", gpu="r9700"), gguf("b1", gpu="card2")])
@@ -158,12 +170,26 @@ class TestRadiance:
             sync_system(state, restart=False)
         assert state[name]["status"] == "missing"
 
-    def test_rejects_unsafe_params(self):
-        with pytest.raises(ValueError):
-            radiance_args({"chat-template": "a b'; rm -rf /"})
+    def test_config_sections_and_model_keys(self):
+        doc = radiance_config("q", {
+            "tp": 2, "draft-coupling": False, "chat-template-kwargs": {"enable_thinking": False},
+            "memory": {"gpu-headroom-mib": 512}, "scheduler": {"warm-up": False}, "cards": [0, 1],
+            "server": {"log": "debug", "port": 9999, "host": "127.0.0.1"},
+            "rpc": True, "model": "/elsewhere.rad", "port": 1,
+        })
+        assert doc["server"] == {"log": "debug", "host": "0.0.0.0", "port": 8000}
+        assert doc["memory"] == {"gpu-headroom-mib": 512}
+        assert doc["scheduler"] == {"warm-up": False}
+        assert doc["cards"] == [0, 1]
+        assert doc["models"] == {"q": {
+            "tp": 2, "draft-coupling": False, "chat-template-kwargs": {"enable_thinking": False},
+            "model": "/models/served/q.rad",
+        }}
 
-    def test_bool_params_are_flags(self):
-        assert radiance_args({"deterministic": True, "debug-graph": False, "tp": 2}) == ["--deterministic", "--tp", "2"]
+    @pytest.mark.parametrize("params", [[1, 2], {"memory": 4096}, {"server": "x"}])
+    def test_config_rejects_bad_shapes(self, params):
+        with pytest.raises(ValueError):
+            radiance_config("q", params)
 
     @patch("backend.sync.docker_sdk")
     def test_restart_stops_radiance_first(self, mock_docker):
