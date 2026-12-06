@@ -9,9 +9,12 @@ from fastapi import BackgroundTasks, HTTPException, WebSocket, WebSocketDisconne
 
 from backend import config as cfg
 from backend.cache import scan_cache, prune_unreferenced_revisions
-from backend.config import BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT
+from backend.config import BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT, SOURCE_LOCAL
 from backend.hf_hub import get_branches, get_commits, normalize_repo, pre_flight_size, resolve_sha
-from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataApply, StrataSetup
+from backend.models import (
+    LocalRadSetup, ModelSetup, PowerLimitReq, RadConvertReq, RevisionDeleteReq, RpcModeReq, StrataApply,
+    StrataSetup,
+)
 from backend.state import format_bytes, iter_configs, load_state, save_state
 from backend.sync import SAFE_ARG, radiance_config, sync_system
 from backend.websocket import manager
@@ -229,6 +232,90 @@ async def strata_apply(req: StrataApply):
     except Exception as e:
         log.error(f"Starting the Strata apply run failed: {e}")
         raise HTTPException(status_code=500, detail=f"Starting the Strata apply run failed: {e}")
+
+
+# --- API: local .rad files and the 4-bit convert job ---
+def _radiance_on():
+    from backend import radconvert
+    if not radconvert.enabled():
+        raise HTTPException(status_code=400, detail="radiance backend is off: set MODELS_HOST (the host path of /models).")
+    return radconvert
+
+
+async def radiance_local():
+    """The .rad files under /models/rad and the convert job."""
+    from backend import radconvert
+    if not radconvert.enabled():
+        return {"enabled": False, "dir": cfg.RADIANCE_LOCAL_DIR, "files": [], "job": {"exists": False}}
+    files = await asyncio.to_thread(radconvert.list_local)
+    job = await asyncio.to_thread(radconvert.status)
+    return {"enabled": True, "dir": cfg.RADIANCE_LOCAL_DIR, "files": files, "job": job}
+
+
+async def setup_local_rad(req: LocalRadSetup):
+    """Serve a local .rad file with the radiance backend (no download)."""
+    radconvert = _radiance_on()
+    name = req.name.strip()
+    if not name or not SAFE_ARG.match(name):
+        raise HTTPException(status_code=400, detail="radiance config names may only use letters, digits and _./:=,+@-.")
+    try:
+        path = radconvert.resolve_local(req.path)
+        params = json.loads(req.parameters) if req.parameters.strip() else {}
+        radiance_config(name, params)
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON: {e}")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    state = load_state()
+    existing = state.get(name)
+    original = req.original_name.strip()
+    if existing and original != name and not (existing.get("backend") == BACKEND_RADIANCE and existing.get("source") == SOURCE_LOCAL):
+        raise HTTPException(status_code=409, detail=f"A config named '{name}' exists already.")
+    if original and original != name and original in state:
+        del state[original]
+    state[name] = {
+        "repo": "", "revision": "", "quant": os.path.relpath(path, cfg.MODELS_ROOT), "mmproj": "",
+        "params": params, "status": "ready", "backend": BACKEND_RADIANCE, "source": SOURCE_LOCAL,
+        "gpu": cfg.RADIANCE_GPU if cfg.RADIANCE_GPU in cfg.GPUS else GPU_ALL,
+    }
+    save_state(state)
+    prune_unreferenced_revisions(state)
+    sync_system(state)
+    return {"status": f"Serving {state[name]['quant']} as '{name}'."}
+
+
+async def radiance_recipes():
+    radconvert = _radiance_on()
+    try:
+        recipes = await asyncio.to_thread(radconvert.list_recipes)
+    except Exception as e:
+        log.error(f"Listing radiance recipes failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Listing the image's recipes failed: {e}")
+    return {"recipes": recipes}
+
+
+async def start_convert(req: RadConvertReq):
+    radconvert = _radiance_on()
+    try:
+        job = await asyncio.to_thread(radconvert.start, req.source, req.name, req.method)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"status": f"Converting {job['source']} to {job['output']}.", "job": job}
+
+
+async def convert_job():
+    radconvert = _radiance_on()
+    return await asyncio.to_thread(radconvert.status)
+
+
+async def cancel_convert():
+    radconvert = _radiance_on()
+    try:
+        return await asyncio.to_thread(radconvert.cancel)
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
 
 # --- API: GPU power limits ---

@@ -49,6 +49,53 @@ const Utils = (() => {
         return !!(conf.params && conf.params.rpc);
     }
 
+    // radiance's drafter (MTP / DFlash2 / DSpark head built into the .rad) as one choice:
+    //   auto     - the file's drafter at its own operating point (radiance's default)
+    //   adaptive - the same as a ceiling, each request's window following its acceptance
+    //   off      - no drafting; the head is not loaded (frees its VRAM)
+    //   custom   - something else set by hand in the params (left alone)
+    const DRAFTER_KEYS = ["num-speculative-tokens", "draft-window"];
+
+    function drafterFromParams(params) {
+        const n = params["num-speculative-tokens"];
+        const w = params["draft-window"];
+        const isAuto = n === undefined || n === "auto";
+        if (n === 0 || n === "0") return w === undefined ? "off" : "custom";
+        if (isAuto && w === undefined) return "auto";
+        if (isAuto && w === "adaptive") return "adaptive";
+        return "custom";
+    }
+
+    function applyDrafter(params, mode) {
+        if (mode === "custom") return params;
+        DRAFTER_KEYS.forEach(k => delete params[k]);
+        if (mode === "adaptive") {
+            params["num-speculative-tokens"] = "auto";
+            params["draft-window"] = "adaptive";
+        } else if (mode === "off") {
+            params["num-speculative-tokens"] = 0;
+        }
+        return params;
+    }
+
+    // Keep a drafter <select> and a params <textarea> in step, both ways.
+    function bindDrafter(select, textarea) {
+        select.addEventListener("change", () => {
+            try {
+                const parsed = applyDrafter(JSON.parse(textarea.value || "{}"), select.value);
+                textarea.value = JSON.stringify(parsed, null, 2);
+                textarea.dispatchEvent(new Event("input"));
+            } catch (e) {}
+        });
+        textarea.addEventListener("input", () => syncDrafter(select, textarea));
+    }
+
+    function syncDrafter(select, textarea) {
+        try {
+            select.value = drafterFromParams(JSON.parse(textarea.value || "{}"));
+        } catch (e) {}
+    }
+
     return {
         debounce,
         formatBytes,
@@ -58,6 +105,10 @@ const Utils = (() => {
         showStatus,
         hideStatus,
         formatFileSize,
-        hasRpc
+        hasRpc,
+        drafterFromParams,
+        applyDrafter,
+        bindDrafter,
+        syncDrafter
     };
 })();

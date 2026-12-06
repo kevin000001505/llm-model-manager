@@ -72,13 +72,19 @@ const Render = (() => {
                         ${placementBadge}
                         ${statusBadge}
                     </h3>
-                    <p class="text-xs text-gray-500 mb-3 font-mono mt-1 truncate">${conf.backend === "strata" ? "Strata preset (stacks/strata)" : `Repo: ${Utils.escapeHtml(repo)}`}</p>
+                    <p class="text-xs text-gray-500 mb-3 font-mono mt-1 truncate">${repoLine(conf)}</p>
                     <div class="flex flex-wrap mt-2">${paramsHtml}</div>
                 </div>
                 ${buttons}
             </div>
             ${progressUI}
         `;
+    }
+
+    function repoLine(conf) {
+        if (conf.backend === "strata") return "Strata preset (stacks/strata)";
+        if (conf.source === "local") return `Local file: /models/${Utils.escapeHtml(conf.quant)}`;
+        return `Repo: ${Utils.escapeHtml(conf.repo)}`;
     }
 
     // Which engine and card a config runs on; nothing for the plain llama.cpp-on-all-GPUs default.
@@ -157,7 +163,7 @@ const Render = (() => {
                 </div>`;
         }
         if (!isDownloading) {
-            const editLabel = conf.status === "missing" ? "Re-Download" : "Edit";
+            const editLabel = conf.status === "missing" && conf.source !== "local" ? "Re-Download" : "Edit";
             return `
                 <div class="flex flex-col gap-2 ml-4 min-w-[80px]">
                     <button onclick="duplicateConfig('${name}')" class="bg-green-600 hover:bg-green-500 text-white text-xs py-1 px-3 rounded shadow transition">Duplicate</button>

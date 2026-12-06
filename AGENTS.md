@@ -2,7 +2,7 @@
 
 ## Architecture
 - **Modular app**: `src/backend/` (FastAPI) + `src/frontend/` (vanilla HTML/CSS/JS). No lint/typecheck config.
-- **Test suite**: 230 tests — 197 backend + 33 frontend E2E. Run with `./dev.sh test` (no Docker).
+- **Test suite**: 272 tests — 239 backend + 33 frontend E2E. Run with `./dev.sh test` (no Docker).
   The frontend tests need `src/frontend/static/output.css` to exist, so they error out in a
   fresh clone until the Tailwind CSS is built; the backend tests stand alone.
 - **Two-container deployment**: `llm-model-manager` (API/UI) + `llama-swap` (llama-server proxy).
@@ -19,6 +19,7 @@
   - `src/backend/sync.py` — sync_system, restart_llama_swap
   - `src/backend/download.py` — process_model (PTY download worker)
   - `src/backend/websocket.py` — ConnectionManager, manager singleton
+  - `src/backend/radconvert.py` — local .rad files and the 4-bit `rad-convert` job
   - `src/backend/tests/` — 94 pytest tests
   - `src/frontend/index.html` — SPA HTML (forms, layout, styling)
   - `src/frontend/js/*.js` — 9 modular JS files (state, utils, api, filter, localmodels, render, ws, form, app)
@@ -36,7 +37,7 @@ LLAMA_BACKEND=vulkan ./up.sh
 - `up.sh` uses `LLAMA_BACKEND` env var to pick the compose override: `cuda`, `vulkan`.
 - Default compose file: `docker-compose.yml` + chosen override. llama-swap Dockerfile is set via `LLAMA_DOCKERFILE` env var (default: `Dockerfile.llama.cuda`).
 - **Do not** run `docker compose up` directly — always use `up.sh` so the backend flag is applied consistently.
-- **Tests**: `./dev.sh test` runs pytest locally (no Docker). 230 tests: 197 backend (api, app_telemetry, cache, config, download, gpu_radiance, hf_hub, models, power, state, strata, strata_settings, sync, ui_assets, websocket) + 33 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket). Run just the backend with `.venv/bin/python -m pytest src/backend/tests -q` when the compiled CSS is absent.
+- **Tests**: `./dev.sh test` runs pytest locally (no Docker). 272 tests: 239 backend (api, app_telemetry, cache, config, download, gpu_radiance, hf_hub, models, power, radconvert, state, strata, strata_settings, sync, ui_assets, websocket) + 33 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket). Run just the backend with `.venv/bin/python -m pytest src/backend/tests -q` when the compiled CSS is absent.
 - **Dev mode**: `./dev.sh dev` starts the container with selective source mounts via `docker-compose.dev.yml` (preserves compiled CSS, adds `--reload`). Backend path fixed: `COPY src/backend/ ./backend` (was overwriting `/app/`).
 
 ## Key paths & env
@@ -88,6 +89,9 @@ LLAMA_BACKEND=vulkan ./up.sh
 - radiance 2.x rejects the pre-2.0 CLI flags and reads only `--config FILE`. `sync_system` writes `/models/served/<name>.radiance.yaml` (`radiance_config`): flat params → `models.<name>`, `server`/`memory`/`scheduler`/`defaults`/`groups`/`cards` → top level; host/port/model are forced. The model id is the config name, which llama-swap's requests carry. The `docker run` line goes into a single-quoted `sh -c`, so `SAFE_ARG` limits it (radiance config names included).
 - `restart_llama_swap` stops containers labelled `llm-model-manager.radiance=1` first: they are siblings, not children.
 - Tests: `src/backend/tests/test_gpu_radiance.py`.
+- **Local .rad files** (`radconvert.py`, `js/radiance.js`): a config with `"source": "local"` serves a file under `/models/rad` (`RADIANCE_LOCAL_DIR`); its `quant` is the path relative to `/models`, `repo`/`revision` are empty, and sync marks it missing when the file is gone. Register with `POST /api/radiance/local` (`{name, path, parameters, original_name}`); the HF form doesn't take it. `GET /api/radiance/local` lists files and the convert job.
+- **4-bit convert job**: `POST /api/radiance/convert` (`{source, name, method}`) downloads a HF bf16 repo to `/models/rad/src/` (or uses a folder under `/models`), then tries recipes with `rad-convert --plan-only` (declare + kernel check, writes nothing) and converts with the first that plans, in a container named `radiance-convert`, to `NAME.converting.rad`, renamed to `NAME.rad` on exit 0. `auto` = generic round-to-nearest int4 (`i4 group=128 scale=f16 rule=search` on attention/MLP, `i4 scale=bf16` on routed experts), then the same with `--set quantization_config.quant_method=compressed-tensors`, then (MoE only) experts alone. Stock recipes from the image can be picked; ones that read `$CALIB` are refused. One job at a time; state in `/models/rad/.convert-job.json`; `recover()` in the lifespan hook.
+- **Radiance drafter**: the form's drafter select (radiance only; the MTP checkbox is llama.cpp's) maps auto / adaptive / off to `num-speculative-tokens` and `draft-window` (`Utils.applyDrafter`).
 
 ## Strata backend
 - `backend: strata` configs run [Strata](https://github.com/Niko1221/Strata) (AMD HIP) as a sibling container from llama-swap (`strata_entry` in `sync.py`), like radiance. Strata downloads and prepares its own model, so a strata config names a saved Strata **preset**, not a HF repo: no snapshot lookup, no download, `repo`/`revision` empty.

@@ -12,13 +12,19 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.api import (
+    cancel_convert,
+    convert_job,
     delete_config,
     delete_revision,
     get_gpus,
     get_local_models,
     get_power,
     get_quants,
+    radiance_local,
+    radiance_recipes,
     set_power,
+    setup_local_rad,
+    start_convert,
     setup_model,
     setup_strata,
     strata_apply,
@@ -31,7 +37,10 @@ from backend.api import (
 )
 from backend.hf_hub import normalize_repo
 from backend.ui import versioned_index
-from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataApply, StrataSetup
+from backend.models import (
+    LocalRadSetup, ModelSetup, PowerLimitReq, RadConvertReq, RevisionDeleteReq, RpcModeReq, StrataApply,
+    StrataSetup,
+)
 from backend.state import iter_configs, load_state, save_state
 from backend.sync import sync_system
 from backend.websocket import manager
@@ -56,6 +65,14 @@ async def lifespan(app: FastAPI):
 
     prune_unreferenced_revisions(state)
     sync_system(state, restart=False)
+
+    # A convert job the restart cut short fails, or is followed again if rad-convert still runs.
+    from backend import radconvert
+    if radconvert.enabled():
+        try:
+            radconvert.recover()
+        except Exception as e:
+            logger.error(f"Recovering the radiance convert job failed: {e}")
 
     # sysfs power caps reset on host reboot; put the saved ones back.
     from backend.power import apply_saved
@@ -216,6 +233,36 @@ async def api_strata_job():
 @app.post("/api/strata/apply")
 async def api_strata_apply(req: StrataApply):
     return await strata_apply(req)
+
+
+@app.get("/api/radiance/local")
+async def api_radiance_local():
+    return await radiance_local()
+
+
+@app.post("/api/radiance/local")
+async def api_radiance_local_setup(req: LocalRadSetup):
+    return await setup_local_rad(req)
+
+
+@app.get("/api/radiance/recipes")
+async def api_radiance_recipes():
+    return await radiance_recipes()
+
+
+@app.post("/api/radiance/convert")
+async def api_radiance_convert(req: RadConvertReq):
+    return await start_convert(req)
+
+
+@app.get("/api/radiance/convert")
+async def api_radiance_convert_job():
+    return await convert_job()
+
+
+@app.post("/api/radiance/convert/cancel")
+async def api_radiance_convert_cancel():
+    return await cancel_convert()
 
 
 @app.delete("/api/configs/{symlink_name}")

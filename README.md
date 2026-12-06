@@ -90,6 +90,28 @@ the manager. llama-swap starts each radiance config as a sibling container on th
 card the same way llama.cpp configs do. The override mounts the docker socket into llama-swap,
 which gives it root on the host.
 
+### Local .rad files, 4-bit conversion and the drafter
+
+The **radiance** panel (shown when the backend is on) serves `.rad` files from `/models/rad`
+without a HF repo, and converts models into 4-bit `.rad` files there:
+
+- **Serve a local .rad**: pick a file under `/models/rad`, name the config and deploy. Copy a file
+  in by hand or convert one.
+- **Convert to 4-bit**: give the bf16 release's HF repo (e.g. `Qwen/Qwen3.8-27B`) or a checkpoint
+  folder under `/models`. `auto` quantises to int4 by round to nearest, which needs no calibration
+  data and works for any architecture radiance supports. It first checks each candidate grid with
+  `rad-convert --plan-only` against the model's kernels, then converts with the first that fits
+  (CPU, an hour or more for a 27B). A stock recipe from the image can be picked instead: those are
+  model-specific and often better. Recipes that need calibration are not offered. The source is
+  kept under `/models/rad/src/`; delete it when done.
+- **Drafter**: radiance uses the MTP / DFlash2 head built into a `.rad`. The form's *Drafter*
+  choice sets `auto` (the file's own setting), `adaptive` (drafts follow each request's acceptance)
+  or `off` (frees the head's VRAM). A file without a head ignores it.
+
+New radiance configs start from radiance's own one-card R9700 settings: `tp: 1`,
+`max-num-seqs: 8`, `max-model-len: 200000`, `kv-cache-dtype: i8`,
+`memory.gpu-headroom-mib: 160` and `scheduler.load-timeout: 600s`.
+
 ## Strata Backend
 
 [Strata](https://github.com/Niko1221/Strata) runs Qwen3.8-Flash-Next packs on AMD cards (HIP). Strata downloads and

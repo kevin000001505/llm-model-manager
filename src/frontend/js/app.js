@@ -57,6 +57,8 @@ const App = (() => {
     async function editConfig(name) {
         const conf = AppState.currentConfigs.find(c => c.name === name);
         if (!conf) return;
+        // A local .rad config has no HF repo: it is edited in the radiance panel.
+        if (conf.source === "local") return Radiance.edit(conf, false);
 
         const title = Utils.getEl("formTitle");
         title.textContent = `Edit Config: ${name}`;
@@ -104,6 +106,7 @@ const App = (() => {
     async function duplicateConfig(name) {
         const conf = AppState.currentConfigs.find(c => c.name === name);
         if (!conf) return;
+        if (conf.source === "local") return Radiance.edit(conf, true);
 
         Form.resetForm();
         const title = Utils.getEl("formTitle");

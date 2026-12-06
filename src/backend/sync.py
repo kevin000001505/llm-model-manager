@@ -13,7 +13,7 @@ from backend import config as cfg
 from backend.config import (
     BACKEND_LLAMA, BACKEND_RADIANCE, BACKEND_STRATA, CACHE_DIR, CONFIG_PATH, GPU_ALL, LLAMA_SHORT_FLAGS,
     LLAMA_SWAP_CONTAINER, QUANT_REGEX, RADIANCE_CONFIG_EXT, RADIANCE_EXT, RADIANCE_LABEL, RADIANCE_PORT, SERVED_DIR,
-    STRATA_LABEL, STRATA_PORT,
+    SOURCE_LOCAL, STRATA_LABEL, STRATA_PORT,
 )
 from backend.state import iter_configs, load_state, save_state
 
@@ -98,6 +98,32 @@ def radiance_config(name: str, params: dict) -> dict:
 
 def radiance_config_path(name: str) -> str:
     return os.path.join(SERVED_DIR, f"{name}{RADIANCE_CONFIG_EXT}")
+
+
+def local_rad_path(rel: str) -> str:
+    """The absolute path of a local .rad config's file ("quant" is relative to MODELS_ROOT)."""
+    return os.path.join(cfg.MODELS_ROOT, rel)
+
+
+def serve_radiance(name: str, params: dict, rad_path: str):
+    """Write the config's radiance.yaml and .rad link and return its llama-swap entry, or None when
+    it can't be served (MODELS_HOST unset, or params radiance would not take)."""
+    if not cfg.MODELS_HOST:
+        log.warning(f"Skipping radiance config {name}: MODELS_HOST is not set.")
+        return None
+    try:
+        entry = radiance_entry(name)
+        rad_yaml = radiance_config(name, params)
+    except ValueError as e:
+        log.error(f"Skipping radiance config {name}: {e}")
+        return None
+    with open(radiance_config_path(name), "w") as f:
+        yaml.safe_dump(rad_yaml, f, sort_keys=False)
+    try:
+        os.symlink(rad_path, os.path.join(SERVED_DIR, f"{name}{RADIANCE_EXT}"))
+    except FileExistsError:
+        pass
+    return entry
 
 
 def radiance_entry(name: str) -> dict:
@@ -253,6 +279,25 @@ def sync_system(state: dict, restart: bool = True) -> None:
             has_sibling = True
             continue
 
+        if backend == BACKEND_RADIANCE and data.get("source") == SOURCE_LOCAL:
+            # A .rad under RADIANCE_LOCAL_DIR (a convert job's output): no HF snapshot to check.
+            rad_path = local_rad_path(quant)
+            status = "ready" if os.path.isfile(rad_path) else "missing"
+            if data.get("status") != status:
+                if status == "missing":
+                    log.warning(f"{rad_path} is gone: marking {name} missing.")
+                data["status"] = status
+                state_changed = True
+            if status == "missing":
+                continue
+            entry = serve_radiance(name, params, rad_path)
+            if entry is None:
+                continue
+            swap_models[name] = entry
+            placements[name] = gpu_placement(data)
+            has_sibling = True
+            continue
+
         rev = rev_lookup.get((repo, sha)) if repo and sha else None
         if rev is None:
             log.warning(f"Snapshot missing for {name} (repo={repo}, sha={(sha or '')[:12]}). Marking missing.")
@@ -272,21 +317,9 @@ def sync_system(state: dict, restart: bool = True) -> None:
             if data.get("status") == "missing":
                 data["status"] = "ready"
                 state_changed = True
-            if not cfg.MODELS_HOST:
-                log.warning(f"Skipping radiance config {name}: MODELS_HOST is not set.")
+            entry = serve_radiance(name, params, str(rad_file.file_path))
+            if entry is None:
                 continue
-            try:
-                entry = radiance_entry(name)
-                rad_yaml = radiance_config(name, params)
-            except ValueError as e:
-                log.error(f"Skipping radiance config {name}: {e}")
-                continue
-            with open(radiance_config_path(name), "w") as f:
-                yaml.safe_dump(rad_yaml, f, sort_keys=False)
-            try:
-                os.symlink(str(rad_file.file_path), os.path.join(SERVED_DIR, f"{name}{RADIANCE_EXT}"))
-            except FileExistsError:
-                pass
             swap_models[name] = entry
             placements[name] = gpu_placement(data)
             has_sibling = True
