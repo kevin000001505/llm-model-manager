@@ -7,6 +7,23 @@ from backend.config import QUANT_REGEX, RADIANCE_EXT
 
 log = logging.getLogger(__name__)
 
+_HF_URL = re.compile(r"^(?:https?://)?(?:www\.)?(?:huggingface\.co|hf\.co)/", re.IGNORECASE)
+
+
+def normalize_repo(repo: str) -> str:
+    """Turn a pasted Hugging Face link into the `owner/name` id the Hub API takes.
+
+    `https://huggingface.co/owner/name/tree/main` -> `owner/name`; a bare id passes through.
+    """
+    repo = repo.strip()
+    if not _HF_URL.match(repo):
+        return repo.strip("/")
+    path = _HF_URL.sub("", repo).split("?", 1)[0].split("#", 1)[0]
+    parts = [p for p in path.split("/") if p]
+    if parts and parts[0] == "models":
+        parts = parts[1:]
+    return "/".join(parts[:2])
+
 
 def resolve_sha(repo: str, ref: str = "main") -> str:
     """Resolve a repo ref (branch/tag/SHA) to a concrete commit SHA. Raises on failure."""

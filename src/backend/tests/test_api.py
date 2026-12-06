@@ -236,6 +236,30 @@ class TestSetupModel:
     @patch("backend.api.pre_flight_size")
     @patch("backend.api.shutil")
     @patch("backend.api.os")
+    @patch("backend.api.sync_system")
+    @pytest.mark.asyncio
+    async def test_pasted_link_is_stored_as_repo_id(
+        self, mock_sync, mock_os, mock_shutil, mock_size, mock_resolve, tmp_state_dir
+    ):
+        mock_resolve.return_value = "abc123"
+        mock_shutil.disk_usage.return_value = (100, 10, 90)
+        req = ModelSetup(
+            hf_repo="https://huggingface.co/test/repo/tree/main",
+            quant="Q4_K_M",
+            symlink_name="test-model",
+            parameters="{}",
+            revision="latest",
+        )
+        save_state({"test-model": {"repo": "test/repo", "quant": "Q4_K_M", "revision": "abc123", "status": "ready"}})
+        await setup_model(req, MagicMock())
+
+        mock_resolve.assert_called_once_with("test/repo", "main")
+        assert load_state()["test-model"]["repo"] == "test/repo"
+
+    @patch("backend.api.resolve_sha")
+    @patch("backend.api.pre_flight_size")
+    @patch("backend.api.shutil")
+    @patch("backend.api.os")
     @pytest.mark.asyncio
     async def test_triggers_download_when_needed(
         self, mock_os, mock_shutil, mock_size, mock_resolve, tmp_state_dir
