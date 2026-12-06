@@ -10,7 +10,7 @@ from fastapi import BackgroundTasks, HTTPException, WebSocket, WebSocketDisconne
 from backend import config as cfg
 from backend.cache import scan_cache, prune_unreferenced_revisions
 from backend.config import BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT
-from backend.hf_hub import get_branches, get_commits, pre_flight_size, resolve_sha
+from backend.hf_hub import get_branches, get_commits, normalize_repo, pre_flight_size, resolve_sha
 from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataApply, StrataSetup
 from backend.state import format_bytes, iter_configs, load_state, save_state
 from backend.sync import SAFE_ARG, radiance_config, sync_system
@@ -324,6 +324,7 @@ async def delete_revision(req: RevisionDeleteReq):
 async def setup_model(req: ModelSetup, background_tasks: BackgroundTasks):
     from backend.download import process_model
 
+    req.hf_repo = normalize_repo(req.hf_repo)
     req.symlink_name = req.symlink_name.strip().replace("/", "-")
     req.quant = req.quant.strip()
     # An empty quant downloads every GGUF in the repo, and an empty name makes a config that

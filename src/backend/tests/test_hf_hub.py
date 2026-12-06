@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from backend.hf_hub import resolve_sha, get_commits, pre_flight_size
+from backend.hf_hub import resolve_sha, get_commits, normalize_repo, pre_flight_size
 
 
 class TestResolveSha:
@@ -161,3 +161,21 @@ class TestPreFlightSize:
 
         size = pre_flight_size("test/repo", "abc", "Q4_K_M", "")
         assert size == 5000000000
+
+
+class TestNormalizeRepo:
+    @pytest.mark.parametrize("raw", [
+        "StillDeadcode/translategemma-27b-i8",
+        " StillDeadcode/translategemma-27b-i8 ",
+        "https://huggingface.co/StillDeadcode/translategemma-27b-i8",
+        "https://huggingface.co/StillDeadcode/translategemma-27b-i8/",
+        "https://huggingface.co/StillDeadcode/translategemma-27b-i8/tree/main",
+        "https://huggingface.co/StillDeadcode/translategemma-27b-i8/blob/main/README.md",
+        "https://huggingface.co/StillDeadcode/translategemma-27b-i8?library=x",
+        "http://www.huggingface.co/StillDeadcode/translategemma-27b-i8",
+        "https://hf.co/StillDeadcode/translategemma-27b-i8",
+        "huggingface.co/StillDeadcode/translategemma-27b-i8",
+        "https://huggingface.co/models/StillDeadcode/translategemma-27b-i8",
+    ])
+    def test_link_becomes_repo_id(self, raw):
+        assert normalize_repo(raw) == "StillDeadcode/translategemma-27b-i8"

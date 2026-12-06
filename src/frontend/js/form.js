@@ -120,9 +120,14 @@ const Form = (() => {
         }
 
         if (options.length === 0) {
+            const radOnly = !isRadiance && (data.rads || []).length > 0;
             quantSelect.innerHTML = isRadiance
                 ? '<option value="">No .rad containers found</option>'
-                : '<option value="">No GGUF quants found</option>';
+                : radOnly
+                    ? (radianceEnabled()
+                        ? '<option value="">Only .rad files here: pick the radiance backend</option>'
+                        : '<option value="">Only .rad files here, and radiance is off (MODELS_HOST unset)</option>')
+                    : '<option value="">No GGUF quants found</option>';
             quantSelect.disabled = true;
             return;
         }

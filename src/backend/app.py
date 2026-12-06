@@ -29,6 +29,7 @@ from backend.api import (
     api_get_branches,
     websocket_endpoint,
 )
+from backend.hf_hub import normalize_repo
 from backend.ui import versioned_index
 from backend.models import ModelSetup, PowerLimitReq, RevisionDeleteReq, RpcModeReq, StrataApply, StrataSetup
 from backend.state import iter_configs, load_state, save_state
@@ -149,17 +150,17 @@ async def ws(websocket: WebSocket):
 # --- API Routes ---
 @app.get("/api/quants")
 async def api_quants(repo: str):
-    return await get_quants(repo)
+    return await get_quants(normalize_repo(repo))
 
 
 @app.get("/api/commits")
 async def api_commits(repo: str, revision: str = "main"):
-    return await api_get_commits(repo, revision)
+    return await api_get_commits(normalize_repo(repo), revision)
 
 
 @app.get("/api/branches")
 async def api_branches(repo: str):
-    return await api_get_branches(repo)
+    return await api_get_branches(normalize_repo(repo))
 
 
 @app.get("/api/models")

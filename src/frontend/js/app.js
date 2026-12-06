@@ -306,10 +306,18 @@ const App = (() => {
         Form.renderQuantOptions();
     }
 
+    function normalizeRepo(value) {
+        const v = value.trim();
+        const m = v.match(/^(?:https?:\/\/)?(?:www\.)?(?:huggingface\.co|hf\.co)\/(?:models\/)?([^/?#]+)\/([^/?#]+)/i);
+        return m ? `${m[1]}/${m[2]}` : v.replace(/^\/+|\/+$/g, "");
+    }
+
     function initRepoDebounce() {
         const repoInput = Utils.getEl("hf_repo");
         repoInput.addEventListener("input", Utils.debounce(async (e) => {
-            const repo = e.target.value.trim();
+            // A pasted https://huggingface.co/owner/name link becomes the owner/name id the Hub API takes.
+            const repo = normalizeRepo(e.target.value);
+            if (repo !== e.target.value) e.target.value = repo;
             const inputs = ["branch_select", "commit_select", "commit_sha", "quant", "symlink_name", "mmproj"];
             inputs.forEach(id => Utils.getEl(id).disabled = true);
             Form.updateMtpHeadVisibility();
