@@ -61,7 +61,6 @@ class TestHtmlStructure:
         """Verify the config list container exists."""
         assert html.find(id="configList") is not None
         assert html.find(id="configSearch") is not None
-        assert html.find(id="rpcToggle") is not None
         assert html.find(id="wsStatus") is not None
 
     def test_storage_list_exists(self, html):
@@ -77,11 +76,6 @@ class TestHtmlStructure:
         assert params.name == "textarea"
         assert params.get("rows") == "7"
         assert params.get("required") is not None
-
-    def test_rpc_toggle_initially_off(self, html):
-        """Verify RPC toggle starts unchecked."""
-        toggle = html.find(id="rpcToggle")
-        assert toggle.get("checked") is None
 
     def test_mmproj_container_hidden(self, html):
         """Verify mmproj container has hidden class."""
@@ -125,9 +119,9 @@ class TestApiModule:
         data = r.json()
         assert "models" in data
 
-    def test_rpc_mode_endpoint_exists(self, http):
+    def test_rpc_mode_endpoint_is_gone(self, http):
         r = http.post("/api/rpc_mode", json={"enabled": True})
-        assert r.status_code == 200
+        assert r.status_code == 404
 
     def test_setup_endpoint_exists(self, http):
         r = http.post("/api/setup", json={
@@ -211,7 +205,6 @@ class TestStyling:
         """Verify custom CSS styles are inlined."""
         styles = html.find_all("style")
         style_text = "".join(s.string or "" for s in styles)
-        assert "toggle-checkbox" in style_text
         assert "custom-scrollbar" in style_text
         assert "config-card" in style_text
 

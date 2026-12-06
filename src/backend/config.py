@@ -36,6 +36,10 @@ BACKEND_LLAMA = "llama"
 BACKEND_RADIANCE = "radiance"
 BACKEND_STRATA = "strata"
 BACKENDS = (BACKEND_LLAMA, BACKEND_RADIANCE)  # what /api/setup (the HF download form) accepts
+# What the deploy form starts on. radiance falls back to llama.cpp while it is off (MODELS_HOST
+# unset), and a DEFAULT_GPU that isn't a GPUS name falls back to RADIANCE_GPU, then to all cards.
+DEFAULT_BACKEND = os.environ.get("DEFAULT_BACKEND", BACKEND_RADIANCE)
+DEFAULT_GPU = os.environ.get("DEFAULT_GPU", "r9700")
 
 # radiance runs as a sibling container that llama-swap starts through the docker socket, so its
 # volume must name the HOST path of /models. Leaving MODELS_HOST unset turns the backend off.

@@ -45,10 +45,6 @@ const Utils = (() => {
         return sizeStr;
     }
 
-    function hasRpc(conf) {
-        return !!(conf.params && conf.params.rpc);
-    }
-
     // radiance's drafter (MTP / DFlash2 / DSpark head built into the .rad) as one choice:
     //   auto     - the file's drafter at its own operating point (radiance's default)
     //   adaptive - the same as a ceiling, each request's window following its acceptance
@@ -105,7 +101,6 @@ const Utils = (() => {
         showStatus,
         hideStatus,
         formatFileSize,
-        hasRpc,
         drafterFromParams,
         applyDrafter,
         bindDrafter,

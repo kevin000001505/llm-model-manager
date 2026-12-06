@@ -68,7 +68,7 @@ def radiance_container_name(name: str) -> str:
 
 # radiance.yaml sections that sit at the top level; every other param is a key of the model's entry.
 RADIANCE_SECTIONS = ("server", "cards", "memory", "scheduler", "defaults", "groups")
-# Params this app reads itself (rpc picks the RPC-mode view) or sets for every config.
+# Params radiance doesn't take: llama-server's RPC server list, and what sync sets for every config.
 RADIANCE_RESERVED = ("rpc", "model", "host", "port")
 
 
@@ -248,14 +248,9 @@ def sync_system(state: dict, restart: bool = True) -> None:
     placements = {}
     has_sibling = False  # radiance or Strata: both load for minutes before /health answers
     state_changed = False
-    rpc_mode = state.get("_meta", {}).get("rpc_mode", False)
 
     for name, data in iter_configs(state):
         if data.get("status") in ("downloading", "error"):
-            continue
-
-        has_rpc = bool(data.get("params", {}).get("rpc"))
-        if rpc_mode != has_rpc:
             continue
 
         repo = data.get("repo")

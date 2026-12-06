@@ -1,14 +1,5 @@
 // API communication functions
 const Api = (() => {
-    async function rpcMode(enabled) {
-        const res = await fetch("/api/rpc_mode", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ enabled })
-        });
-        return res;
-    }
-
     async function fetchQuants(repo) {
         const res = await fetch(`/api/quants?repo=${encodeURIComponent(repo)}`);
         if (!res.ok) throw new Error("Repo not found");
@@ -62,7 +53,6 @@ const Api = (() => {
     }
 
     return {
-        rpcMode,
         fetchBranches,
         fetchQuants,
         fetchCommits,

@@ -96,6 +96,8 @@ services:
       - GPU_PCI=${GPU_PCI:-}
       - GPUS=${GPUS:-}
       - RADIANCE_GPU=${RADIANCE_GPU:-}
+      - DEFAULT_BACKEND=${DEFAULT_BACKEND:-radiance}
+      - DEFAULT_GPU=${DEFAULT_GPU:-r9700}
       - STRATA_GPU=${STRATA_GPU:-}
       - LLAMA_SWAP=http://llama-swap:8080
     logging:

@@ -9,10 +9,10 @@ from fastapi import BackgroundTasks, HTTPException, WebSocket, WebSocketDisconne
 
 from backend import config as cfg
 from backend.cache import scan_cache, prune_unreferenced_revisions
-from backend.config import BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT, SOURCE_LOCAL
+from backend.config import BACKEND_LLAMA, BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT, SOURCE_LOCAL
 from backend.hf_hub import get_branches, get_commits, normalize_repo, pre_flight_size, resolve_sha
 from backend.models import (
-    LocalRadSetup, ModelSetup, PowerLimitReq, RadConvertReq, RevisionDeleteReq, RpcModeReq, StrataApply,
+    LocalRadSetup, ModelSetup, PowerLimitReq, RadConvertReq, RevisionDeleteReq, StrataApply,
     StrataSetup,
 )
 from backend.state import format_bytes, iter_configs, load_state, save_state
@@ -158,8 +158,15 @@ async def get_local_models():
 
 # --- API: GPUs ---
 async def get_gpus():
-    """The GPUs a config can be placed on, and whether the radiance backend is available."""
+    """The GPUs a config can be placed on, whether the radiance backend is available, and the
+    backend and GPU the deploy form starts on."""
+    radiance_on = bool(cfg.MODELS_HOST)
+    backend = cfg.DEFAULT_BACKEND if cfg.DEFAULT_BACKEND in BACKENDS else BACKEND_LLAMA
+    if backend == BACKEND_RADIANCE and not radiance_on:
+        backend = BACKEND_LLAMA
+    gpu = next((g for g in (cfg.DEFAULT_GPU, cfg.RADIANCE_GPU) if g in cfg.GPUS), GPU_ALL)
     return {
+        "defaults": {"backend": backend, "gpu": gpu},
         "gpus": [{"name": name, "device": device} for name, device in cfg.GPUS.items()],
         "radiance": {
             "enabled": bool(cfg.MODELS_HOST),
@@ -356,15 +363,6 @@ def validate_placement(req: ModelSetup) -> None:
         raise HTTPException(status_code=400, detail=f"llama.cpp serves GGUF files; pick the radiance backend for {RADIANCE_EXT}.")
     if req.gpu != GPU_ALL and req.gpu not in cfg.GPUS:
         raise HTTPException(status_code=400, detail=f"Unknown GPU '{req.gpu}' (configured: {', '.join(cfg.GPUS) or 'none'}).")
-
-
-# --- API: RPC Mode ---
-async def toggle_rpc(req: RpcModeReq):
-    state = load_state()
-    state.setdefault("_meta", {})["rpc_mode"] = req.enabled
-    save_state(state)
-    sync_system(state)
-    return {"status": f"RPC mode enabled: {req.enabled}"}
 
 
 # --- API: Delete Revision ---

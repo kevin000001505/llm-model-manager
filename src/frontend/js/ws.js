@@ -38,17 +38,7 @@ const Ws = (() => {
 
     function handleUpdate(msg) {
         const newConfigStr = JSON.stringify(msg.data);
-        const newRpcMode = msg.rpc_mode || false;
-
-        // Skip render if both configs and RPC toggle state are identical
-        if (newConfigStr === AppState.lastConfigStr && newRpcMode === AppState.isRpcMode) return;
-
-        // Prevent WebSocket from rubber-banding the RPC toggle during an API call
-        const rpcToggle = Utils.getEl("rpcToggle");
-        if (!rpcToggle.disabled) {
-            AppState.isRpcMode = newRpcMode;
-            rpcToggle.checked = AppState.isRpcMode;
-        }
+        if (newConfigStr === AppState.lastConfigStr) return;
 
         const prevDownloading = AppState.currentConfigs
             .filter(c => c.status === "downloading")

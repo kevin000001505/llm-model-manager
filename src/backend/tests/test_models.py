@@ -3,7 +3,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from backend.models import ModelSetup, RevisionDeleteReq, RpcModeReq
+from backend.models import ModelSetup, RevisionDeleteReq
 
 
 class TestModelSetup:
@@ -70,11 +70,3 @@ class TestRevisionDeleteReq:
             RevisionDeleteReq(revision="abc123")
 
 
-class TestRpcModeReq:
-    def test_enabled_true(self):
-        req = RpcModeReq(enabled=True)
-        assert req.enabled is True
-
-    def test_enabled_false(self):
-        req = RpcModeReq(enabled=False)
-        assert req.enabled is False
