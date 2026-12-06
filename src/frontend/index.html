@@ -28,17 +28,6 @@
         .storage-file-row { transition: background-color 0.2s ease, border-color 0.2s ease; }
         .storage-file-row:hover { background-color: #374151; border-color: #9ca3af; }
         .storage-file-row:hover .file-expand-icon { color: #ffffff; }
-        .toggle-checkbox:checked + .toggle-label { background-color: #a855f7; }
-        .toggle-checkbox:checked + .toggle-label::after { transform: translateX(100%); }
-        .toggle-label {
-            width: 2rem; height: 1rem; background-color: #4b5563; border-radius: 9999px;
-            position: relative; cursor: pointer; transition: background-color 0.2s; display: inline-block;
-        }
-        .toggle-label::after {
-            content: ''; position: absolute; top: 2px; left: 2px;
-            width: 0.75rem; height: 0.75rem; background-color: white; border-radius: 50%;
-            transition: transform 0.2s;
-        }
     </style>
 </head>
 <body class="bg-gray-900 text-gray-100 p-8 font-sans">
@@ -221,13 +210,6 @@
             <div class="flex flex-wrap justify-between items-end mb-4 gap-4 shrink-0">
                 <div class="flex flex-wrap items-center gap-4">
                     <h2 class="text-2xl font-bold text-green-400 whitespace-nowrap">Active Configurations</h2>
-                    <div class="flex items-center gap-2 bg-gray-800 p-1.5 px-3 rounded border border-gray-700 shadow-sm">
-                        <span class="text-xs font-bold text-gray-300 tracking-wider uppercase">RPC Mode</span>
-                        <div class="flex items-center mt-1">
-                            <input type="checkbox" id="rpcToggle" class="hidden toggle-checkbox" onchange="toggleRPCMode()">
-                            <label for="rpcToggle" class="toggle-label"></label>
-                        </div>
-                        </div>
                 </div>
                 <div class="flex items-center gap-4 flex-1 min-w-64 justify-end">
                     <input type="text" id="configSearch" oninput="filterConfigs()" placeholder="Search configs..." class="flex-1 min-w-0 sm:max-w-64 bg-gray-900 border border-gray-700 rounded p-1.5 text-sm text-white focus:ring-blue-500 placeholder-gray-500">

@@ -238,6 +238,7 @@ class TestValidatePlacement:
     def gpus(self):
         # dev.sh test loads .env, so pin every backend setting get_gpus reports.
         with patch("backend.config.GPUS", GPUS), patch("backend.config.RADIANCE_GPU", "r9700"), \
+                patch("backend.config.DEFAULT_BACKEND", "radiance"), patch("backend.config.DEFAULT_GPU", "r9700"), \
                 patch("backend.config.MODELS_HOST", "/opt/models"), \
                 patch("backend.config.STRATA_DATA_HOST", ""), patch("backend.config.STRATA_GPU", ""):
             yield
@@ -259,6 +260,20 @@ class TestValidatePlacement:
             validate_placement(setup_req(**kw))
         assert e.value.status_code == 400
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("env,expected", [
+        (dict(MODELS_HOST=""), {"backend": "llama", "gpu": "r9700"}),
+        (dict(DEFAULT_GPU="card2"), {"backend": "radiance", "gpu": "card2"}),
+        (dict(DEFAULT_GPU="gone"), {"backend": "radiance", "gpu": "r9700"}),
+        (dict(DEFAULT_GPU="gone", RADIANCE_GPU=""), {"backend": "radiance", "gpu": "all"}),
+        (dict(DEFAULT_BACKEND="llama"), {"backend": "llama", "gpu": "r9700"}),
+        (dict(DEFAULT_BACKEND="vllm"), {"backend": "llama", "gpu": "r9700"}),
+        (dict(GPUS={}), {"backend": "radiance", "gpu": "all"}),
+    ])
+    async def test_form_defaults(self, env, expected):
+        with patch.multiple("backend.config", **env):
+            assert (await get_gpus())["defaults"] == expected
+
     def test_radiance_off_without_models_host(self):
         with patch("backend.config.MODELS_HOST", ""):
             with pytest.raises(HTTPException):
@@ -267,6 +282,7 @@ class TestValidatePlacement:
     @pytest.mark.asyncio
     async def test_get_gpus(self):
         assert await get_gpus() == {
+            "defaults": {"backend": "radiance", "gpu": "r9700"},
             "gpus": [{"name": "r9700", "device": "Vulkan0"}, {"name": "card2", "device": "Vulkan1"}],
             "radiance": {"enabled": True, "gpu": "r9700"},
             "strata": {"enabled": False, "gpu": "all"},

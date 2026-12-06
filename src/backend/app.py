@@ -30,7 +30,6 @@ from backend.api import (
     strata_apply,
     strata_job,
     strata_presets,
-    toggle_rpc,
     api_get_commits,
     api_get_branches,
     websocket_endpoint,
@@ -38,7 +37,7 @@ from backend.api import (
 from backend.hf_hub import normalize_repo
 from backend.ui import versioned_index
 from backend.models import (
-    LocalRadSetup, ModelSetup, PowerLimitReq, RadConvertReq, RevisionDeleteReq, RpcModeReq, StrataApply,
+    LocalRadSetup, ModelSetup, PowerLimitReq, RadConvertReq, RevisionDeleteReq, StrataApply,
     StrataSetup,
 )
 from backend.state import iter_configs, load_state, save_state
@@ -107,8 +106,7 @@ async def lifespan(app: FastAPI):
             if manager.active_connections:
                 state_data = load_state()
                 configs = [{"name": k, **v} for k, v in state_data.items() if k != "_meta"]
-                rpc_mode = state_data.get("_meta", {}).get("rpc_mode", False)
-                await manager.broadcast(json.dumps({"type": "update", "data": configs, "rpc_mode": rpc_mode}))
+                await manager.broadcast(json.dumps({"type": "update", "data": configs}))
 
     broadcast_task = asyncio.create_task(broadcast_state())
     yield
@@ -198,11 +196,6 @@ async def api_power():
 @app.post("/api/power")
 async def api_power_set(req: PowerLimitReq):
     return await set_power(req)
-
-
-@app.post("/api/rpc_mode")
-async def api_rpc(req: RpcModeReq):
-    return await toggle_rpc(req)
 
 
 @app.post("/api/revisions/delete")

@@ -50,7 +50,6 @@ State is persisted in `/models/served/state.json`. Model cache lives at `/models
 | `POST` | `/api/setup` | Deploy a model (downloads if needed) |
 | `DELETE` | `/api/configs/{name}` | Remove a config (auto-prunes cache) |
 | `POST` | `/api/revisions/delete` | Delete a cached revision |
-| `POST` | `/api/rpc_mode` | Toggle RPC mode for combining GPU power |
 | `WS` | `/ws` | Real-time state updates |
 
 ## GPU Placement
@@ -78,6 +77,10 @@ RADIANCE_GPU=r9700   # the GPUS entry radiance runs on
 RENDER_GID=992       # getent group render | cut -d: -f3
 VIDEO_GID=44         # getent group video | cut -d: -f3
 ```
+
+The deploy form opens on radiance and the `r9700` card. Set `DEFAULT_BACKEND=llama` and/or
+`DEFAULT_GPU=<GPUS name|all>` to change that; without radiance enabled it falls back to llama.cpp,
+and a `DEFAULT_GPU` that isn't in `GPUS` falls back to `RADIANCE_GPU`, then to all cards.
 
 Pick **radiance** as the backend (a repo of `.rad` files only selects it by itself), choose the
 `.rad` file, and deploy. radiance 2.x takes its settings only from a YAML file, so each sync writes
@@ -129,14 +132,6 @@ tuning, advanced engine settings) and applies changes: it stops the model, saves
 
 llama-swap starts it as a sibling container on `llm-llama-net` (the override mounts the docker socket into llama-swap,
 which gives it root on the host) and stops it on swap.
-
-## RPC Mode
-
-Enable RPC mode to combine GPU power across multiple machines. Only models with `"rpc": true` in their parameters are synced when RPC mode is active. Toggle via the RPC Mode switch in the UI or:
-
-```bash
-curl -X POST http://localhost:8000/api/rpc_mode -H 'Content-Type: application/json' -d '{"enabled": true}'
-```
 
 ## MTP (Multi-Token Prediction)
 

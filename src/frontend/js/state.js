@@ -9,8 +9,7 @@ const AppState = (() => {
     let lastStorageStr = "";
     let lastCommitsStr = "";
     let selectedBranch = "main";
-    let isRpcMode = false;
-    let gpuInfo = { gpus: [], radiance: { enabled: false, gpu: "all" }, strata: { enabled: false, gpu: "all" } };
+    let gpuInfo = { defaults: { backend: "llama", gpu: "all" }, gpus: [], radiance: { enabled: false, gpu: "all" }, strata: { enabled: false, gpu: "all" } };
     let lastQuantData = null;
 
     return {
@@ -34,8 +33,6 @@ const AppState = (() => {
         set lastCommitsStr(val) { lastCommitsStr = val; },
         get selectedBranch() { return selectedBranch; },
         set selectedBranch(val) { selectedBranch = val; },
-        get isRpcMode() { return isRpcMode; },
-        set isRpcMode(val) { isRpcMode = val; },
         getDefaultParams() {
             return {
                 "no-mmap": true,

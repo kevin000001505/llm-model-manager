@@ -46,6 +46,17 @@ const Form = (() => {
         });
         Utils.getEl("gpu_container").classList.toggle("hidden", gpus.length === 0);
         Utils.getEl("backend_container").classList.toggle("hidden", !radiance.enabled);
+        // A fresh form (not one being edited) takes the server's default backend and GPU.
+        if (!Utils.getEl("original_name").value) applyDefaults();
+    }
+
+    // The server's default placement (DEFAULT_BACKEND / DEFAULT_GPU), with that backend's params.
+    function applyDefaults() {
+        const d = AppState.gpuInfo.defaults || { backend: "llama", gpu: "all" };
+        setPlacement(d.backend, d.gpu);
+        const params = getBackend() === "radiance" ? AppState.getRadianceDefaultParams() : defaultParams;
+        paramInput.value = JSON.stringify(params, null, 2);
+        paramInput.dispatchEvent(new Event("input"));
     }
 
     function radianceEnabled() {
@@ -338,8 +349,6 @@ const Form = (() => {
         Utils.getEl("mmproj").disabled = true;
         AppState.selectedBranch = "main";
         AppState.lastQuantData = null;
-        setPlacement("llama", "all");
-
         const btn = Utils.getEl("submitBtn");
         btn.textContent = "Provision Model";
         btn.className = "flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded transition shadow";
@@ -348,7 +357,7 @@ const Form = (() => {
         clearBtn.textContent = "Clear";
         clearBtn.className = "bg-gray-600 hover:bg-gray-500 text-white py-2 px-4 rounded transition shadow";
 
-        paramInput.value = JSON.stringify(defaultParams, null, 2);
+        applyDefaults();
         Utils.getEl("mtp_toggle").checked = false;
         Utils.getEl("mtp_options").classList.add("hidden");
         Utils.getEl("mtp_head_repo").value = "";

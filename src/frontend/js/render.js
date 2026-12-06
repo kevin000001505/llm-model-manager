@@ -2,12 +2,10 @@
 const Render = (() => {
     function renderConfigs() {
         const list = Utils.getEl("configList");
-        const filteredConfigs = AppState.currentConfigs.filter(conf => {
-            return AppState.isRpcMode ? Utils.hasRpc(conf) : !Utils.hasRpc(conf);
-        });
+        const filteredConfigs = AppState.currentConfigs;
 
         if (filteredConfigs.length === 0) {
-            list.innerHTML = `<p class="text-gray-500 italic">No matching configs found for ${AppState.isRpcMode ? "RPC" : "Local"} mode.</p>`;
+            list.innerHTML = '<p class="text-gray-500 italic">No configs yet: deploy one on the left.</p>';
             return;
         }
 

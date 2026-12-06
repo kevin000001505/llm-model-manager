@@ -6,12 +6,11 @@ from backend.api import (
     get_quants,
     api_get_commits,
     get_local_models,
-    toggle_rpc,
     delete_revision,
     setup_model,
     delete_config,
 )
-from backend.models import ModelSetup, RevisionDeleteReq, RpcModeReq
+from backend.models import ModelSetup, RevisionDeleteReq
 from backend.state import load_state, save_state
 
 
@@ -130,23 +129,6 @@ class TestGetLocalModels:
         assert result["models"][0]["repo"] == "test/repo"
         assert result["models"][0]["revisions"][0]["sha"] == "abc123def456"
 
-
-class TestToggleRpc:
-    @pytest.mark.asyncio
-    async def test_enables_rpc_mode(self, empty_state):
-        req = RpcModeReq(enabled=True)
-        result = await toggle_rpc(req)
-        state = load_state()
-        assert state["_meta"]["rpc_mode"] is True
-        assert "RPC mode enabled: True" in result["status"]
-
-    @pytest.mark.asyncio
-    async def test_disables_rpc_mode(self, empty_state):
-        save_state({"_meta": {"rpc_mode": True}})
-        req = RpcModeReq(enabled=False)
-        result = await toggle_rpc(req)
-        state = load_state()
-        assert state["_meta"]["rpc_mode"] is False
 
 
 class TestDeleteRevision:

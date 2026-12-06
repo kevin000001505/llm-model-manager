@@ -2,7 +2,6 @@
 const App = (() => {
     // Expose functions that need to be called from inline HTML event handlers
     function exposeGlobals() {
-        window.toggleRPCMode = toggleRPCMode;
         window.toggleDetails = toggleDetails;
         window.toggleStorageDetails = toggleStorageDetails;
         window.editConfig = editConfig;
@@ -12,26 +11,6 @@ const App = (() => {
         window.resetForm = Form.resetForm;
         window.filterConfigs = Filter.filterConfigs;
         window.filterStorage = Filter.filterStorage;
-    }
-
-    async function toggleRPCMode() {
-        const toggle = Utils.getEl("rpcToggle");
-        toggle.disabled = true;
-
-        AppState.isRpcMode = toggle.checked;
-        Render.renderConfigs();
-        Filter.filterConfigs();
-
-        try {
-            await Api.rpcMode(toggle.checked);
-        } catch (e) {
-            alert("Failed to toggle RPC mode");
-            toggle.checked = !toggle.checked;
-            AppState.isRpcMode = toggle.checked;
-            Render.renderConfigs();
-            Filter.filterConfigs();
-        }
-        toggle.disabled = false;
     }
 
     function toggleDetails(name) {

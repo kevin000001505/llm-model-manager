@@ -2,7 +2,7 @@
 
 ## Architecture
 - **Modular app**: `src/backend/` (FastAPI) + `src/frontend/` (vanilla HTML/CSS/JS). No lint/typecheck config.
-- **Test suite**: 272 tests — 239 backend + 33 frontend E2E. Run with `./dev.sh test` (no Docker).
+- **Test suite**: 274 tests — 242 backend + 32 frontend E2E. Run with `./dev.sh test` (no Docker).
   The frontend tests need `src/frontend/static/output.css` to exist, so they error out in a
   fresh clone until the Tailwind CSS is built; the backend tests stand alone.
 - **Two-container deployment**: `llm-model-manager` (API/UI) + `llama-swap` (llama-server proxy).
@@ -10,9 +10,9 @@
 - **Frontend CSS**: compiled from `input.css` → `static/output.css` via Tailwind standalone CLI (no Node.js). Rebuild: `./tailwindcss-linux-x64 -i ./input.css -o ./static/output.css --minify`.
 - **Source layout**:
   - `src/backend/app.py` — FastAPI setup, lifespan, route definitions
-  - `src/backend/api.py` — all route handlers (quants, commits, models, rpc, revisions, setup, configs)
+  - `src/backend/api.py` — all route handlers (quants, commits, models, revisions, setup, configs)
   - `src/backend/config.py` — constants, paths, QUANT_REGEX, LLAMA_SHORT_FLAGS
-  - `src/backend/models.py` — Pydantic models (ModelSetup, RevisionDeleteReq, RpcModeReq)
+  - `src/backend/models.py` — Pydantic models (ModelSetup, RevisionDeleteReq, LocalRadSetup, RadConvertReq)
   - `src/backend/state.py` — load_state, save_state, iter_configs, format_bytes
   - `src/backend/cache.py` — scan_cache, in_use_revisions, prune_unreferenced_revisions
   - `src/backend/hf_hub.py` — resolve_sha, get_commits, pre_flight_size
@@ -20,10 +20,10 @@
   - `src/backend/download.py` — process_model (PTY download worker)
   - `src/backend/websocket.py` — ConnectionManager, manager singleton
   - `src/backend/radconvert.py` — local .rad files and the 4-bit `rad-convert` job
-  - `src/backend/tests/` — 94 pytest tests
+  - `src/backend/tests/` — 242 pytest tests
   - `src/frontend/index.html` — SPA HTML (forms, layout, styling)
   - `src/frontend/js/*.js` — 9 modular JS files (state, utils, api, filter, localmodels, render, ws, form, app)
-  - `src/frontend/tests/` — 33 pytest E2E tests (HTML structure, form, API, styling, layout)
+  - `src/frontend/tests/` — 32 pytest E2E tests (HTML structure, form, API, styling, layout)
 
 ## Running
 ```bash
@@ -37,7 +37,7 @@ LLAMA_BACKEND=vulkan ./up.sh
 - `up.sh` uses `LLAMA_BACKEND` env var to pick the compose override: `cuda`, `vulkan`.
 - Default compose file: `docker-compose.yml` + chosen override. llama-swap Dockerfile is set via `LLAMA_DOCKERFILE` env var (default: `Dockerfile.llama.cuda`).
 - **Do not** run `docker compose up` directly — always use `up.sh` so the backend flag is applied consistently.
-- **Tests**: `./dev.sh test` runs pytest locally (no Docker). 272 tests: 239 backend (api, app_telemetry, cache, config, download, gpu_radiance, hf_hub, models, power, radconvert, state, strata, strata_settings, sync, ui_assets, websocket) + 33 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket). Run just the backend with `.venv/bin/python -m pytest src/backend/tests -q` when the compiled CSS is absent.
+- **Tests**: `./dev.sh test` runs pytest locally (no Docker). 274 tests: 242 backend (api, app_telemetry, cache, config, download, gpu_radiance, hf_hub, models, power, radconvert, state, strata, strata_settings, sync, ui_assets, websocket) + 32 frontend E2E (HTML structure, form elements, API routes, styling, layout, WebSocket). Run just the backend with `.venv/bin/python -m pytest src/backend/tests -q` when the compiled CSS is absent.
 - **Dev mode**: `./dev.sh dev` starts the container with selective source mounts via `docker-compose.dev.yml` (preserves compiled CSS, adds `--reload`). Backend path fixed: `COPY src/backend/ ./backend` (was overwriting `/app/`).
 
 ## Key paths & env
@@ -54,7 +54,8 @@ LLAMA_BACKEND=vulkan ./up.sh
 - **Model downloads use PTY** (`pty.openpty()`) to capture `tqdm` progress. Don't change the subprocess env.
 - **Revision pinning**: state stores resolved commit SHAs, not branches. Upstream `main` advances don't break pinned models. After a download completes, `refs/main` is updated to point to the downloaded SHA so `scan_cache_dir` can find it.
 - **Auto-prune**: on startup and after config deletion, unreferenced cache revisions are deleted automatically.
-- **RPC mode**: toggle via `/api/rpc_mode` — only models with matching `rpc` param are synced.
+- **No RPC mode**: the `/api/rpc_mode` toggle was removed; every config is synced. An `"rpc": "host:port"` param still becomes llama-server's `--rpc`.
+- **Form defaults**: `DEFAULT_BACKEND` (default `radiance`) and `DEFAULT_GPU` (default `r9700`) set the deploy form's starting placement via `GET /api/gpus` → `defaults`; radiance off → llama, unknown GPU → `RADIANCE_GPU` → all.
 - **llama-swap restarts** happen asynchronously after every config change (in a background thread).
 - **llama.cpp pin**: `LLAMA_CPP_REF` in `docker-compose.yml` is the single source of truth
   (now `bd9a15f6`, 2026-12-04, for Qwen4/Engram). It sat at `d2462f8f` (2026-06-09) for months
@@ -109,15 +110,11 @@ LLAMA_BACKEND=vulkan ./up.sh
 - Caps reset on reboot; chosen values live in `/models/served/power.json` and are re-applied in the lifespan hook.
 - Tests: `src/backend/tests/test_power.py` (fake sysfs tree).
 
-## RPC Mode
-
-Toggle via `/api/rpc_mode` — only models with `"rpc": true` in their params are synced when RPC mode is active. Filtered view in the UI shows RPC or Local configs based on the toggle state.
-
 ## Frontend Module Structure
 The inline JS (~700 lines) has been modularized into 9 files loaded via `<script>` tags:
-- `state.js` — Shared application state (configs, models, expanded sets, RPC mode)
+- `state.js` — Shared application state (configs, models, expanded sets, GPU info)
 - `utils.js` — DOM helpers, debounce, JSON validation, status display
-- `api.js` — API communication (rpcMode, fetchQuants, fetchCommits, setupConfig, deleteConfig, deleteRevision)
+- `api.js` — API communication (fetchGpus, fetchQuants, fetchCommits, setupConfig, deleteConfig, deleteRevision)
 - `filter.js` — Client-side search/filter for configs and storage
 - `localmodels.js` — Local models / disk storage data fetching
 - `render.js` — UI rendering (config cards, storage cards, progress bars, quant badges)
