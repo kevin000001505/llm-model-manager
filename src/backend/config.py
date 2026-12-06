@@ -48,6 +48,13 @@ RADIANCE_LABEL = "llm-model-manager.radiance"
 LLAMA_NET = os.environ.get("LLAMA_NET", "llm-llama-net")
 RADIANCE_EXT = ".rad"
 RADIANCE_CONFIG_EXT = ".radiance.yaml"  # radiance 2.x reads its settings from this file only
+# Local .rad files (made by the convert job, or copied in by hand) live here; a config with
+# "source": "local" serves one of them instead of a file from a HF repo. Its "quant" is the path
+# relative to MODELS_ROOT, which is the same in every container that mounts /models.
+MODELS_ROOT = "/models"
+RADIANCE_LOCAL_DIR = os.path.join(MODELS_ROOT, "rad")
+RADIANCE_CONVERT_NAME = "radiance-convert"  # the container of the running rad-convert job
+SOURCE_LOCAL = "local"
 
 # Strata (https://github.com/Niko1221/Strata) also runs as a sibling container. Strata downloads and
 # prepares its own model into STRATA_DATA_HOST (the host folder of its /data, see stacks/strata/

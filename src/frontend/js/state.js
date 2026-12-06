@@ -52,13 +52,18 @@ const AppState = (() => {
                 "min-p": 0
             };
         },
-        // radiance's own flags, not llama-server's: one card, fp8 KV cache, 200K context.
+        // radiance.yaml keys, not llama-server flags: what radiance's own one-card R9700 fleet
+        // (deploy/compose/tp1.radiance.yaml) gives a chat model. int8 KV halves the cache at
+        // negligible loss; memory/scheduler go to the file's top level (sync.radiance_config).
+        // The drafter is left at radiance's default (auto: the .rad's own MTP/DFlash2 head).
         getRadianceDefaultParams() {
             return {
                 "tp": 1,
                 "max-num-seqs": 8,
                 "max-model-len": 200000,
-                "kv-cache-dtype": "fp8"
+                "kv-cache-dtype": "i8",
+                "memory": { "gpu-headroom-mib": 160 },
+                "scheduler": { "load-timeout": "600s" }
             };
         }
     };

@@ -117,6 +117,16 @@
                         </div>
                         <p class="text-xs text-gray-500 mt-1">Only for MTP-prepared GGUFs (e.g. Qwen3.6-MTP). Adds <code class="text-gray-400">spec-type: draft-mtp</code> to the parameters below — has no effect on regular models.</p>
                     </div>
+                    <div id="rad_drafter_container" class="hidden bg-gray-900/40 border border-gray-700 rounded p-2">
+                        <label for="rad_drafter" class="block text-sm text-gray-300">Drafter (MTP / DFlash2 head in the .rad)</label>
+                        <select id="rad_drafter" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm">
+                            <option value="auto">auto: the file's drafter at its own setting (default)</option>
+                            <option value="adaptive">adaptive: drafts follow each request's acceptance</option>
+                            <option value="off">off: no drafting, frees the head's VRAM</option>
+                            <option value="custom">custom: as set in the parameters</option>
+                        </select>
+                        <p class="text-xs text-gray-500 mt-1">Sets <code class="text-gray-400">num-speculative-tokens</code> / <code class="text-gray-400">draft-window</code>. A .rad without a draft head ignores it.</p>
+                    </div>
                     <div>
                         <label class="block text-sm text-gray-400">Parameters (JSON) *</label>
                         <textarea id="parameters" required rows="7" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-2 text-white font-mono text-sm"></textarea>
@@ -146,6 +156,61 @@
                 <h2 class="text-lg font-bold text-orange-400 mb-2">GPU Power Limit</h2>
                 <div id="powerList" class="space-y-3"></div>
                 <p id="powerMsg" class="text-xs mt-2"></p>
+            </div>
+            <div id="radiancePanel" class="hidden bg-gray-800 p-4 rounded-lg shadow-lg border border-gray-700 mb-4 shrink-0">
+                <div class="flex justify-between items-center cursor-pointer" onclick="Radiance.toggle()">
+                    <h2 class="text-lg font-bold text-orange-400">radiance: local .rad &amp; 4-bit convert</h2>
+                    <span id="radiancePanelArrow" class="text-xs text-gray-400">&#9660;</span>
+                </div>
+                <div id="radiancePanelBody" class="hidden mt-3 space-y-4">
+                    <form id="radLocalForm" class="space-y-2 border border-gray-700 rounded p-3">
+                        <h3 id="radLocalTitle" class="text-sm font-bold text-gray-200">Serve a local .rad file</h3>
+                        <input type="hidden" id="rad_local_original" value="">
+                        <label class="block text-xs text-gray-400">File (under <span id="radLocalDir" class="font-mono">/models/rad</span>)
+                            <select id="rad_local_path" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm"></select>
+                        </label>
+                        <label class="block text-xs text-gray-400">Config name
+                            <input type="text" id="rad_local_name" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm">
+                        </label>
+                        <label class="block text-xs text-gray-400">Drafter
+                            <select id="rad_local_drafter" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm">
+                                <option value="auto">auto: the file's drafter at its own setting (default)</option>
+                                <option value="adaptive">adaptive: drafts follow each request's acceptance</option>
+                                <option value="off">off: no drafting, frees the head's VRAM</option>
+                                <option value="custom">custom: as set in the parameters</option>
+                            </select>
+                        </label>
+                        <label class="block text-xs text-gray-400">Parameters (radiance.yaml keys, JSON)
+                            <textarea id="rad_local_params" rows="7" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-xs font-mono"></textarea>
+                        </label>
+                        <div class="flex gap-2">
+                            <button type="submit" id="rad_local_submit" class="flex-1 bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold py-1 px-3 rounded transition">Serve</button>
+                            <button type="button" onclick="Radiance.resetLocal()" class="bg-gray-600 hover:bg-gray-500 text-white text-xs py-1 px-3 rounded transition">Clear</button>
+                        </div>
+                        <p id="radLocalMsg" class="text-xs"></p>
+                    </form>
+                    <form id="radConvertForm" class="space-y-2 border border-gray-700 rounded p-3">
+                        <h3 class="text-sm font-bold text-gray-200">Convert a model to a 4-bit .rad</h3>
+                        <label class="block text-xs text-gray-400">Source: HF repo of the bf16 release, or a checkpoint folder under /models
+                            <input type="text" id="rad_conv_source" placeholder="Qwen/Qwen3.8-27B  or  /models/hf/my-finetune" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm">
+                        </label>
+                        <label class="block text-xs text-gray-400">Output name (written as /models/rad/NAME.rad)
+                            <input type="text" id="rad_conv_name" placeholder="qwen3.8-27b-w4" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm">
+                        </label>
+                        <label class="block text-xs text-gray-400">Method
+                            <select id="rad_conv_method" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm">
+                                <option value="auto">auto: generic 4-bit, round to nearest (any supported model, no calibration)</option>
+                            </select>
+                            <span class="block text-gray-500 mt-0.5">auto tries int4 grids with <code>rad-convert --plan-only</code> and uses the first this model's kernels serve. A stock recipe is model-specific and often better; ones that need calibration are not listed.</span>
+                        </label>
+                        <div class="flex gap-2">
+                            <button type="submit" id="rad_conv_submit" class="flex-1 bg-orange-600 hover:bg-orange-500 disabled:bg-gray-600 text-white text-xs font-bold py-1 px-3 rounded transition">Convert</button>
+                            <button type="button" id="rad_conv_cancel" onclick="Radiance.cancelConvert()" class="hidden bg-red-700 hover:bg-red-600 text-white text-xs py-1 px-3 rounded transition">Cancel</button>
+                        </div>
+                        <p id="radConvMsg" class="text-xs"></p>
+                        <div id="radConvJob"></div>
+                    </form>
+                </div>
             </div>
             <div id="strataPanel" class="hidden bg-gray-800 p-4 rounded-lg shadow-lg border border-gray-700 mb-4 shrink-0">
                 <h2 class="text-lg font-bold text-orange-400 mb-2">Strata Settings</h2>
@@ -185,6 +250,7 @@
     <script src="/js/form.js"></script>
     <script src="/js/power.js"></script>
     <script src="/js/strata.js"></script>
+    <script src="/js/radiance.js"></script>
     <script src="/js/app.js"></script>
     <script>
         App.init();
@@ -192,6 +258,7 @@
         LocalModels.fetch();
         Power.init();
         Strata.init();
+        Radiance.init();
     </script>
 </body>
 </html>

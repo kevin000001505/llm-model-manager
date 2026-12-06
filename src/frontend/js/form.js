@@ -22,6 +22,7 @@ const Form = (() => {
         Utils.getEl("commit_select").addEventListener("change", onCommitSelectChange);
         Utils.getEl("commit_sha").addEventListener("input", onCommitShaInput);
         Utils.getEl("backend").addEventListener("change", () => applyBackend(true));
+        Utils.bindDrafter(Utils.getEl("rad_drafter"), paramInput);
 
         loadGpus();
     }
@@ -73,6 +74,7 @@ const Form = (() => {
         }
         gpuSelect.disabled = isRadiance;
         Utils.getEl("mtp_container").classList.toggle("hidden", isRadiance);
+        Utils.getEl("rad_drafter_container").classList.toggle("hidden", !isRadiance);
 
         if (swapDefaults) {
             const llamaDefaults = AppState.getDefaultParams();
@@ -84,6 +86,7 @@ const Form = (() => {
             }
             paramInput.dispatchEvent(new Event("input"));
         }
+        Utils.syncDrafter(Utils.getEl("rad_drafter"), paramInput);
         renderQuantOptions();
     }
 
@@ -223,6 +226,7 @@ const Form = (() => {
 
     // Reflect MTP state from the current params JSON (used on edit / load).
     function syncMtpFromParams() {
+        Utils.syncDrafter(Utils.getEl("rad_drafter"), paramInput);
         const toggle = Utils.getEl("mtp_toggle");
         const nMaxInput = Utils.getEl("mtp_n_max");
         try {
