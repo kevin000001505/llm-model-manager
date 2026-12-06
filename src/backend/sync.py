@@ -12,14 +12,15 @@ import docker as docker_sdk
 from backend import config as cfg
 from backend.config import (
     BACKEND_LLAMA, BACKEND_RADIANCE, BACKEND_STRATA, CACHE_DIR, CONFIG_PATH, GPU_ALL, LLAMA_SHORT_FLAGS,
-    LLAMA_SWAP_CONTAINER, QUANT_REGEX, RADIANCE_EXT, RADIANCE_LABEL, RADIANCE_PORT, SERVED_DIR,
+    LLAMA_SWAP_CONTAINER, QUANT_REGEX, RADIANCE_CONFIG_EXT, RADIANCE_EXT, RADIANCE_LABEL, RADIANCE_PORT, SERVED_DIR,
     STRATA_LABEL, STRATA_PORT,
 )
 from backend.state import iter_configs, load_state, save_state
 
 log = logging.getLogger(__name__)
 
-# radiance arguments go into a single-quoted `sh -c` string, so only plain tokens are allowed.
+# llama-swap runs radiance and Strata through a single-quoted `sh -c` string, so only plain tokens
+# are allowed in their commands.
 SAFE_ARG = re.compile(r"^[A-Za-z0-9_./:=,+@-]+$")
 
 
@@ -65,25 +66,41 @@ def radiance_container_name(name: str) -> str:
     return "radiance-" + re.sub(r"[^A-Za-z0-9_.-]", "-", name)
 
 
-def radiance_args(params: dict) -> list:
-    """radiance flags from a config's params JSON. Unlike llama-server, every flag is long."""
-    args = []
+# radiance.yaml sections that sit at the top level; every other param is a key of the model's entry.
+RADIANCE_SECTIONS = ("server", "cards", "memory", "scheduler", "defaults", "groups")
+# Params this app reads itself (rpc picks the RPC-mode view) or sets for every config.
+RADIANCE_RESERVED = ("rpc", "model", "host", "port")
+
+
+def radiance_config(name: str, params: dict) -> dict:
+    """The radiance.yaml (2.x) for a config. radiance 2.x takes no flags but `--config FILE`: it
+    rejects the pre-2.0 ones. Flat params become keys of models.<name> (the id llama-swap's requests
+    carry); `server`, `memory`, `scheduler`, `defaults`, `groups` and `cards` go to the top level."""
+    if not isinstance(params, dict):
+        raise ValueError("radiance parameters must be a JSON object")
+    doc = {}
+    model = {}
     for k, v in params.items():
-        if k in ("host", "port", "model"):
-            continue
-        if v is None or (isinstance(v, bool) and v):
-            args.append(f"--{k}")
-        elif isinstance(v, bool) and not v:
-            continue
-        else:
-            args.extend([f"--{k}", str(v)])
-    bad = [a for a in args if not SAFE_ARG.match(a)]
-    if bad:
-        raise ValueError(f"radiance parameters may only use letters, digits and _./:=,+@-: {bad}")
-    return args
+        if k in RADIANCE_SECTIONS:
+            if k != "cards" and not isinstance(v, dict):
+                raise ValueError(f"radiance '{k}' must be a JSON object of its keys")
+            doc[k] = dict(v) if isinstance(v, dict) else v
+        elif k not in RADIANCE_RESERVED:
+            model[k] = v
+    server = doc.setdefault("server", {})
+    for k in ("host", "port"):
+        server.pop(k, None)
+    server.update({"host": "0.0.0.0", "port": RADIANCE_PORT})
+    model["model"] = f"/models/served/{name}{RADIANCE_EXT}"
+    doc["models"] = {name: model}
+    return doc
 
 
-def radiance_entry(name: str, params: dict) -> dict:
+def radiance_config_path(name: str) -> str:
+    return os.path.join(SERVED_DIR, f"{name}{RADIANCE_CONFIG_EXT}")
+
+
+def radiance_entry(name: str) -> dict:
     """llama-swap model entry that runs radiance in its own container on the llama-swap network.
     llama-swap reaches it by container name, and stops it with cmdStop."""
     container = radiance_container_name(name)
@@ -98,10 +115,9 @@ def radiance_entry(name: str, params: dict) -> dict:
         # Docker's default seccomp profile refuses io_uring and the NUMA calls the ROCm runtime makes.
         "--security-opt", "seccomp=unconfined", "--ulimit", "memlock=-1:-1",
         "-v", f"{cfg.MODELS_HOST}:/models:ro", cfg.RADIANCE_IMAGE,
-        "--model", f"/models/served/{name}{RADIANCE_EXT}",
-        "--host", "0.0.0.0", "--port", str(RADIANCE_PORT),
+        # sync_system writes this file from params (radiance_config) next to the .rad symlink.
+        "--config", f"/models/served/{name}{RADIANCE_CONFIG_EXT}",
     ])
-    run.extend(radiance_args(params))
     bad = [a for a in run if not SAFE_ARG.match(a)]
     if bad:
         raise ValueError(f"unsafe characters in radiance command: {bad}")
@@ -186,7 +202,8 @@ def sync_system(state: dict, restart: bool = True) -> None:
     """Rebuild served-dir symlinks and llama-swap config.yaml from state."""
     log.info("Syncing served dir and llama-swap config from state...")
     os.makedirs(SERVED_DIR, exist_ok=True)
-    for f in glob.glob(os.path.join(SERVED_DIR, "*.gguf")) + glob.glob(os.path.join(SERVED_DIR, f"*{RADIANCE_EXT}")):
+    stale = [os.path.join(SERVED_DIR, f"*{ext}") for ext in (".gguf", RADIANCE_EXT, RADIANCE_CONFIG_EXT)]
+    for f in [f for pattern in stale for f in glob.glob(pattern)]:
         try:
             os.unlink(f)
         except Exception:
@@ -259,10 +276,13 @@ def sync_system(state: dict, restart: bool = True) -> None:
                 log.warning(f"Skipping radiance config {name}: MODELS_HOST is not set.")
                 continue
             try:
-                entry = radiance_entry(name, params)
+                entry = radiance_entry(name)
+                rad_yaml = radiance_config(name, params)
             except ValueError as e:
                 log.error(f"Skipping radiance config {name}: {e}")
                 continue
+            with open(radiance_config_path(name), "w") as f:
+                yaml.safe_dump(rad_yaml, f, sort_keys=False)
             try:
                 os.symlink(str(rad_file.file_path), os.path.join(SERVED_DIR, f"{name}{RADIANCE_EXT}"))
             except FileExistsError:
