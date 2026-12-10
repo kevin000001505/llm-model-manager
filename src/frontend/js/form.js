@@ -23,11 +23,12 @@ const Form = (() => {
         Utils.getEl("commit_sha").addEventListener("input", onCommitShaInput);
         Utils.getEl("backend").addEventListener("change", () => applyBackend(true));
         Utils.bindDrafter(Utils.getEl("rad_drafter"), paramInput);
+        Utils.getEl("kind").addEventListener("change", () => applyKind(true));
 
         loadGpus();
     }
 
-    // --- Backend & GPU placement ---
+    // --- Backend, kind & GPU placement ---
     async function loadGpus() {
         try {
             AppState.gpuInfo = await Api.fetchGpus();
@@ -44,7 +45,12 @@ const Form = (() => {
             opt.textContent = `${g.name} (${g.device})`;
             gpuSelect.appendChild(opt);
         });
-        Utils.getEl("gpu_container").classList.toggle("hidden", gpus.length === 0);
+        // CPU holds no card, so it is offered whether or not GPUS names any. That is also why the
+        // placement select is always shown now: without it there is no way to pick CPU.
+        const cpuOpt = document.createElement("option");
+        cpuOpt.value = "cpu";
+        cpuOpt.textContent = "CPU only (no GPU)";
+        gpuSelect.appendChild(cpuOpt);
         Utils.getEl("backend_container").classList.toggle("hidden", !radiance.enabled);
         // A fresh form (not one being edited) takes the server's default backend and GPU.
         if (!Utils.getEl("original_name").value) applyDefaults();
@@ -53,10 +59,58 @@ const Form = (() => {
     // The server's default placement (DEFAULT_BACKEND / DEFAULT_GPU), with that backend's params.
     function applyDefaults() {
         const d = AppState.gpuInfo.defaults || { backend: "llama", gpu: "all" };
-        setPlacement(d.backend, d.gpu);
+        // A fresh form is always a chat config; pick an embedding kind to move it to the CPU.
+        setPlacement(d.backend, d.gpu, "chat");
         const params = getBackend() === "radiance" ? AppState.getRadianceDefaultParams() : defaultParams;
         paramInput.value = JSON.stringify(params, null, 2);
         paramInput.dispatchEvent(new Event("input"));
+    }
+
+    function getKind() {
+        return Utils.getEl("kind").value;
+    }
+
+    // The params each kind starts from. Keyed by the kind select's values.
+    function kindPresets() {
+        return {
+            chat: AppState.getDefaultParams(),
+            embedding: AppState.getEmbeddingDefaultParams(),
+            rerank: AppState.getRerankDefaultParams(),
+        };
+    }
+
+    // True while the params box still holds one of the presets, i.e. the user has not edited it.
+    function isUntouched(value) {
+        const known = Object.values(kindPresets()).concat([AppState.getRadianceDefaultParams()]);
+        return known.some(p => sameParams(value, p));
+    }
+
+    // The default placement for a kind, as /api/gpus reports it. Embeddings and rerankers land on
+    // the CPU so they leave the cards alone; it is only a default and the select stays live.
+    function defaultGpuFor(kind) {
+        const entry = (AppState.gpuInfo.kinds || []).find(k => k.name === kind);
+        return entry ? entry.gpu : "all";
+    }
+
+    // Embeddings and rerankers have no draft model and no vision projector. With swapDefaults, an
+    // untouched params box is swapped for this kind's preset and the placement follows the kind.
+    function applyKind(swapDefaults) {
+        const kind = getKind();
+        if (swapDefaults) {
+            if (isUntouched(paramInput.value)) {
+                paramInput.value = JSON.stringify(kindPresets()[kind], null, 2);
+                paramInput.dispatchEvent(new Event("input"));
+            }
+            Utils.getEl("gpu").value = defaultGpuFor(kind);
+        }
+        updateMtpVisibility();
+    }
+
+    // MTP is speculative decoding for generated tokens: radiance has its own flags for it, and a
+    // model that generates no tokens has no use for it at all.
+    function updateMtpVisibility() {
+        const hide = getBackend() === "radiance" || getKind() !== "chat";
+        Utils.getEl("mtp_container").classList.toggle("hidden", hide);
     }
 
     function radianceEnabled() {
@@ -80,20 +134,24 @@ const Form = (() => {
     function applyBackend(swapDefaults) {
         const isRadiance = getBackend() === "radiance";
         const gpuSelect = Utils.getEl("gpu");
+        const kindSelect = Utils.getEl("kind");
         if (isRadiance) {
             gpuSelect.value = AppState.gpuInfo.radiance.gpu;
+            // radiance has no embedding or rerank endpoint; the API forces chat anyway.
+            kindSelect.value = "chat";
         }
         gpuSelect.disabled = isRadiance;
-        Utils.getEl("mtp_container").classList.toggle("hidden", isRadiance);
+        kindSelect.disabled = isRadiance;
+        // updateMtpVisibility covers the radiance case as well as the non-chat kinds.
+        updateMtpVisibility();
         Utils.getEl("rad_drafter_container").classList.toggle("hidden", !isRadiance);
 
         if (swapDefaults) {
-            const llamaDefaults = AppState.getDefaultParams();
             const radianceDefaults = AppState.getRadianceDefaultParams();
-            if (isRadiance && sameParams(paramInput.value, llamaDefaults)) {
+            if (isRadiance && isUntouched(paramInput.value)) {
                 paramInput.value = JSON.stringify(radianceDefaults, null, 2);
             } else if (!isRadiance && sameParams(paramInput.value, radianceDefaults)) {
-                paramInput.value = JSON.stringify(llamaDefaults, null, 2);
+                paramInput.value = JSON.stringify(kindPresets()[getKind()], null, 2);
             }
             paramInput.dispatchEvent(new Event("input"));
         }
@@ -101,8 +159,9 @@ const Form = (() => {
         renderQuantOptions();
     }
 
-    function setPlacement(backend, gpu) {
+    function setPlacement(backend, gpu, kind) {
         Utils.getEl("backend").value = backend === "radiance" && radianceEnabled() ? "radiance" : "llama";
+        Utils.getEl("kind").value = kindPresets()[kind] ? kind : "chat";
         Utils.getEl("gpu").value = gpu || "all";
         applyBackend(false);
     }
@@ -294,7 +353,8 @@ const Form = (() => {
             parameters: Utils.getEl("parameters").value,
             revision: getSelectedRevision(),
             backend: getBackend(),
-            gpu: Utils.getEl("gpu").value || "all"
+            gpu: Utils.getEl("gpu").value || "all",
+            kind: getKind()
         };
 
         try {
@@ -370,6 +430,6 @@ const Form = (() => {
 
     return {
         init, resetForm, getSelectedRevision, syncMtpFromParams, updateMtpHeadVisibility,
-        getBackend, setPlacement, radianceEnabled, renderQuantOptions,
+        getBackend, getKind, setPlacement, radianceEnabled, renderQuantOptions,
     };
 })();

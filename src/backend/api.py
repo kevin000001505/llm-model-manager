@@ -9,7 +9,10 @@ from fastapi import BackgroundTasks, HTTPException, WebSocket, WebSocketDisconne
 
 from backend import config as cfg
 from backend.cache import scan_cache, prune_unreferenced_revisions
-from backend.config import BACKEND_LLAMA, BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, GPU_ALL, QUANT_REGEX, RADIANCE_EXT, SOURCE_LOCAL
+from backend.config import (
+    BACKEND_LLAMA, BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, CPU_DEFAULT_KINDS, GPU_ALL, GPU_CPU,
+    KIND_CHAT, KINDS, QUANT_REGEX, RADIANCE_EXT, SOURCE_LOCAL,
+)
 from backend.hf_hub import get_branches, get_commits, normalize_repo, pre_flight_size, resolve_sha
 from backend.models import (
     LocalRadSetup, ModelSetup, PowerLimitReq, RadConvertReq, RevisionDeleteReq, StrataApply,
@@ -158,8 +161,8 @@ async def get_local_models():
 
 # --- API: GPUs ---
 async def get_gpus():
-    """The GPUs a config can be placed on, whether the radiance backend is available, and the
-    backend and GPU the deploy form starts on."""
+    """The GPUs a config can be placed on, the kinds it can be, whether the radiance backend is
+    available, and the backend and GPU the deploy form starts on."""
     radiance_on = bool(cfg.MODELS_HOST)
     backend = cfg.DEFAULT_BACKEND if cfg.DEFAULT_BACKEND in BACKENDS else BACKEND_LLAMA
     if backend == BACKEND_RADIANCE and not radiance_on:
@@ -168,6 +171,9 @@ async def get_gpus():
     return {
         "defaults": {"backend": backend, "gpu": gpu},
         "gpus": [{"name": name, "device": device} for name, device in cfg.GPUS.items()],
+        "cpu": GPU_CPU,
+        # The placement each kind defaults to. The form applies it; the user can still change it.
+        "kinds": [{"name": k, "gpu": GPU_CPU if k in CPU_DEFAULT_KINDS else GPU_ALL} for k in KINDS],
         "radiance": {
             "enabled": bool(cfg.MODELS_HOST),
             "gpu": cfg.RADIANCE_GPU if cfg.RADIANCE_GPU in cfg.GPUS else GPU_ALL,
@@ -346,9 +352,11 @@ async def set_power(req: PowerLimitReq):
 
 
 def validate_placement(req: ModelSetup) -> None:
-    """Normalise req.backend/req.gpu, raising 400 on a combination that can't be served."""
+    """Normalise req.backend/req.gpu/req.kind, raising 400 on a combination that can't be served."""
     if req.backend not in BACKENDS:
         raise HTTPException(status_code=400, detail=f"Unknown backend '{req.backend}' (expected one of {', '.join(BACKENDS)}).")
+    if req.kind not in KINDS:
+        raise HTTPException(status_code=400, detail=f"Unknown kind '{req.kind}' (expected one of {', '.join(KINDS)}).")
     if req.backend == BACKEND_RADIANCE:
         if not cfg.MODELS_HOST:
             raise HTTPException(status_code=400, detail="radiance backend is off: set MODELS_HOST (the host path of /models).")
@@ -357,12 +365,18 @@ def validate_placement(req: ModelSetup) -> None:
         if not SAFE_ARG.match(req.symlink_name):
             raise HTTPException(status_code=400, detail="radiance config names may only use letters, digits and _./:=,+@-.")
         req.mmproj = ""
+        # radiance serves chat models on its own card; it has no embedding or rerank endpoint.
+        req.kind = KIND_CHAT
         req.gpu = cfg.RADIANCE_GPU if cfg.RADIANCE_GPU in cfg.GPUS else GPU_ALL
         return
     if req.quant.endswith(RADIANCE_EXT):
         raise HTTPException(status_code=400, detail=f"llama.cpp serves GGUF files; pick the radiance backend for {RADIANCE_EXT}.")
-    if req.gpu != GPU_ALL and req.gpu not in cfg.GPUS:
-        raise HTTPException(status_code=400, detail=f"Unknown GPU '{req.gpu}' (configured: {', '.join(cfg.GPUS) or 'none'}).")
+    # GPU_CPU needs no card, so it is valid even with GPUS unset.
+    if req.gpu not in (GPU_ALL, GPU_CPU) and req.gpu not in cfg.GPUS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown GPU '{req.gpu}' (configured: {', '.join(cfg.GPUS) or 'none'}; '{GPU_CPU}' and '{GPU_ALL}' are always available).",
+        )
 
 
 # --- API: Delete Revision ---
@@ -483,6 +497,7 @@ async def setup_model(req: ModelSetup, background_tasks: BackgroundTasks):
         "revision": resolved_sha,
         "backend": req.backend,
         "gpu": req.gpu,
+        "kind": req.kind,
     }
     save_state(state)
 

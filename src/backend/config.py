@@ -20,7 +20,7 @@ def parse_gpus(spec: str) -> dict:
             continue
         name, _, device = item.partition(":")
         name, device = name.strip(), device.strip()
-        if not name or not device or name == GPU_ALL:
+        if not name or not device or name in (GPU_ALL, GPU_CPU):
             raise ValueError(f"GPUS entry {item!r} must be name:device, e.g. r9700:Vulkan0")
         gpus[name] = device
     return gpus
@@ -29,7 +29,23 @@ def parse_gpus(spec: str) -> dict:
 # A config placed on GPU_ALL spans every card and runs alone. With GPUS unset, every config is
 # GPU_ALL and llama-swap keeps its default of one model at a time.
 GPU_ALL = "all"
+# A config placed on GPU_CPU holds no card: it is started with `--device none` ("none = don't
+# offload", llama.cpp's own value, so this works on every backend) and the matrix router lets it
+# run beside anything. Available whether or not GPUS is set.
+GPU_CPU = "cpu"
 GPUS = parse_gpus(os.environ.get("GPUS", ""))
+
+# --- Kinds ---
+# A config's kind picks the llama-server flags the deploy form suggests, the placement it defaults
+# to, and the endpoint it answers on. It does not change how the model is downloaded, and sync
+# reads only the placement: the params box stays the one source of truth for flags.
+KIND_CHAT = "chat"            # /v1/chat/completions
+KIND_EMBEDDING = "embedding"  # /v1/embeddings  (--embedding)
+KIND_RERANK = "rerank"        # /v1/rerank      (--reranking, which sets pooling to RANK itself)
+KINDS = (KIND_CHAT, KIND_EMBEDDING, KIND_RERANK)
+# These are small enough to serve from the CPU, so that is where the form puts them by default.
+# It stays a default: a bigger embedder is much faster indexing a corpus on a card.
+CPU_DEFAULT_KINDS = (KIND_EMBEDDING, KIND_RERANK)
 
 # --- Backends ---
 BACKEND_LLAMA = "llama"

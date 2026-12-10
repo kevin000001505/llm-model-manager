@@ -44,7 +44,7 @@ const App = (() => {
         title.className = "text-2xl font-bold mb-4 text-yellow-400";
 
         Utils.getEl("hf_repo").value = conf.repo;
-        Form.setPlacement(conf.backend, conf.gpu);
+        Form.setPlacement(conf.backend, conf.gpu, conf.kind);
         await Api.fetchQuants(conf.repo).then(data => populateQuants(data, false));
         Utils.getEl("branch_select").disabled = false;
         Utils.getEl("commit_select").disabled = false;
@@ -93,7 +93,7 @@ const App = (() => {
         title.className = "text-2xl font-bold mb-4 text-green-400";
 
         Utils.getEl("hf_repo").value = conf.repo;
-        Form.setPlacement(conf.backend, conf.gpu);
+        Form.setPlacement(conf.backend, conf.gpu, conf.kind);
         await Api.fetchQuants(conf.repo).then(data => populateQuants(data, false));
         await fetchCommits(conf.repo, conf.revision);
         populateRevision(conf.revision);

@@ -60,10 +60,44 @@ Name your cards in `.env` with their llama.cpp device names (`llama-server --lis
 GPUS=r9700:Vulkan0,card2:Vulkan1
 ```
 
-The deploy form then gets a **GPU** choice per config: one card, or *All GPUs*. llama-server is
-started with `--device` for that card, and llama-swap's matrix router lets configs on different
-cards run at the same time. A config on a card that is busy swaps out the one there; an *All GPUs*
-config runs alone. Without `GPUS`, nothing changes: every config uses every card, one at a time.
+The deploy form then gets a **Placement** choice per config: one card, *All GPUs*, or *CPU only*.
+llama-server is started with `--device` for that card, and llama-swap's matrix router lets configs
+on different cards run at the same time. A config on a card that is busy swaps out the one there;
+an *All GPUs* config runs alone. Without `GPUS`, nothing changes for GPU configs: every one uses
+every card, one at a time.
+
+## Embedding & Rerank Models
+
+The deploy form has a **Kind**: `Chat`, `Embedding` or `Rerank`. It fills in the right
+llama-server flags and defaults the placement to *CPU only*, so an embedding model serves from the
+CPU **next to** your GPU model instead of swapping it out.
+
+| Kind | Endpoint | Flags the form fills in |
+|---|---|---|
+| Chat | `/v1/chat/completions` | the usual sampling defaults |
+| Embedding | `/v1/embeddings` | `--embedding -ngl 0 -t 4 -c 2048 -b 2048 -ub 2048` |
+| Rerank | `/v1/rerank` | `--reranking -ngl 0 -t 4` |
+
+Deploy one like any other model — paste a GGUF repo (e.g. `unsloth/embeddinggemma-300m-GGUF`),
+pick a quant, pick **Embedding**, deploy. It answers on the same `:8080` as everything else:
+
+```bash
+curl http://localhost:8080/v1/embeddings -H 'Content-Type: application/json' \
+  -d '{"model": "embeddinggemma-Q8_0", "input": "hello"}'
+```
+
+The `model` is the config name plus its quant, as shown on the card. Notes:
+
+- A CPU config is started with `--device none`, so it holds no card. It loads on the first request
+  and then stays resident (llama-swap never unloads by default).
+- No `--pooling` is set on purpose: llama.cpp uses the GGUF's own pooling type, which is the right
+  one. Overriding it silently degrades your vectors.
+- Embedding models are non-causal, so `-b`/`-ub` must be **at least** `-c`. Raise all three
+  together for an embedder with a longer context than 2048.
+- *CPU only* is just the default. Put a large embedder on a card instead if you are indexing a
+  corpus — it is far faster, and it still co-exists with your other GPU configs.
+- `-t 4` is deliberately conservative so the embedding model cannot starve the CPU work your GPU
+  model does. Edit it in the Parameters box if you have cores to spare.
 
 ## radiance Backend
 

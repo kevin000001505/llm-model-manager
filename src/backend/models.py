@@ -12,7 +12,8 @@ class ModelSetup(BaseModel):
     parameters: str
     revision: str = "latest"
     backend: str = "llama"  # "llama" (GGUF via llama-server) or "radiance" (.rad container)
-    gpu: str = "all"  # a GPUS name, or "all"
+    gpu: str = "all"  # a GPUS name, "all", or "cpu" (no card: --device none)
+    kind: str = "chat"  # "chat", "embedding" or "rerank" (backend.config.KINDS)
 
 
 class LocalRadSetup(BaseModel):
