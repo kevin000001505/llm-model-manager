@@ -59,6 +59,7 @@ const Render = (() => {
             ? `<span class="text-xs bg-gray-700 text-gray-400 px-2 py-0.5 rounded border border-gray-600 font-mono tracking-wider shadow-sm" title="Commit: ${Utils.escapeHtml(revision)}">${Utils.shortSha(revision)}...</span>`
             : "";
         const placementBadge = buildPlacementBadge(conf);
+        const kindBadge = buildKindBadge(conf);
 
         return `
             <div class="flex justify-between items-start">
@@ -67,6 +68,7 @@ const Render = (() => {
                         <span class="truncate">${Utils.escapeHtml(name)}</span>
                         <span class="text-xs bg-blue-900 text-blue-300 px-2 py-0.5 rounded border border-blue-700 font-mono tracking-wider shadow-sm">${Utils.escapeHtml(quant)}</span>
                         ${revisionBadge}
+                        ${kindBadge}
                         ${placementBadge}
                         ${statusBadge}
                     </h3>
@@ -83,6 +85,21 @@ const Render = (() => {
         if (conf.backend === "strata") return "Strata preset (stacks/strata)";
         if (conf.source === "local") return `Local file: /models/${Utils.escapeHtml(conf.quant)}`;
         return `Repo: ${Utils.escapeHtml(conf.repo)}`;
+    }
+
+    // The endpoint each non-chat kind answers on, for the badge's tooltip. llama-swap routes by the
+    // "model" field in the request body, so the id in the quant badge is what a client sends.
+    const KIND_ENDPOINTS = {
+        embedding: "/v1/embeddings",
+        rerank: "/v1/rerank",
+    };
+
+    // What a config serves; nothing for a plain chat model, which is the default and the majority.
+    function buildKindBadge(conf) {
+        const endpoint = KIND_ENDPOINTS[conf.kind];
+        if (!endpoint) return "";
+        const title = `${conf.kind}: POST ${endpoint} with "model": "${conf.name}-${conf.quant}"`;
+        return `<span class="text-xs bg-teal-900 text-teal-300 px-2 py-0.5 rounded border border-teal-700 font-mono tracking-wider shadow-sm" title="${Utils.escapeHtml(title)}">${Utils.escapeHtml(conf.kind)}</span>`;
     }
 
     // Which engine and card a config runs on; nothing for the plain llama.cpp-on-all-GPUs default.

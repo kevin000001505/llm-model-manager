@@ -83,6 +83,24 @@ class TestHtmlStructure:
         assert container is not None
         assert "hidden" in container.get("class", [])
 
+    def test_kind_select_offers_every_kind(self, html):
+        """The kind select must match backend.config.KINDS, which the API validates against."""
+        kind = html.find(id="kind")
+        assert kind is not None
+        assert [o.get("value") for o in kind.find_all("option")] == ["chat", "embedding", "rerank"]
+
+    def test_kind_defaults_to_chat(self, html):
+        """No option is marked selected, so the browser picks the first: chat."""
+        options = html.find(id="kind").find_all("option")
+        assert all(o.get("selected") is None for o in options)
+        assert options[0].get("value") == "chat"
+
+    def test_placement_select_always_visible(self, html):
+        """CPU placement is picked here, so this cannot be hidden when GPUS names no card."""
+        container = html.find(id="gpu_container")
+        assert container is not None
+        assert "hidden" not in container.get("class", [])
+
     def test_static_assets_accessible(self, http):
         """Verify static CSS is accessible (when built)."""
         r = http.get("/static/output.css")

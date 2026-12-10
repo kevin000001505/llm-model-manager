@@ -279,11 +279,131 @@ class TestValidatePlacement:
             with pytest.raises(HTTPException):
                 validate_placement(setup_req(backend="radiance", quant="q.rad"))
 
+    def test_cpu_placement_accepted(self):
+        req = setup_req(gpu="cpu", kind="embedding")
+        validate_placement(req)
+        assert (req.gpu, req.kind) == ("cpu", "embedding")
+
+    def test_cpu_placement_accepted_without_gpus(self):
+        """A CPU config must be deployable on a box where GPUS names nothing."""
+        with patch("backend.config.GPUS", {}):
+            req = setup_req(gpu="cpu", kind="rerank")
+            validate_placement(req)
+            assert req.gpu == "cpu"
+
+    def test_kind_defaults_to_chat(self):
+        assert setup_req().kind == "chat"
+
+    def test_radiance_forced_back_to_chat(self):
+        """radiance serves chat models only; it has no embedding or rerank endpoint."""
+        req = setup_req(backend="radiance", quant="q.rad", kind="embedding")
+        validate_placement(req)
+        assert req.kind == "chat"
+
+    def test_embedding_on_a_gpu_is_allowed(self):
+        """kind only picks the default placement: a big embedder indexes faster on a card."""
+        req = setup_req(gpu="card2", kind="embedding")
+        validate_placement(req)
+        assert req.gpu == "card2"
+
+    @pytest.mark.parametrize("kind", ["decision", "", "CHAT"])
+    def test_rejects_unknown_kind(self, kind):
+        with pytest.raises(HTTPException) as e:
+            validate_placement(setup_req(kind=kind))
+        assert e.value.status_code == 400
+
     @pytest.mark.asyncio
     async def test_get_gpus(self):
         assert await get_gpus() == {
             "defaults": {"backend": "radiance", "gpu": "r9700"},
             "gpus": [{"name": "r9700", "device": "Vulkan0"}, {"name": "card2", "device": "Vulkan1"}],
+            "cpu": "cpu",
+            "kinds": [
+                {"name": "chat", "gpu": "all"},
+                {"name": "embedding", "gpu": "cpu"},
+                {"name": "rerank", "gpu": "cpu"},
+            ],
             "radiance": {"enabled": True, "gpu": "r9700"},
             "strata": {"enabled": False, "gpu": "all"},
         }
+
+
+def cpu_gguf(name, params=None, quant="Q8_0", kind="embedding"):
+    """A config on the CPU placement: no card, --device none, co-runs with everything."""
+    return name, {
+        "repo": f"test/{name}", "quant": quant, "mmproj": "", "params": params or {},
+        "status": "ready", "revision": f"sha-{name}", "backend": "llama", "gpu": "cpu",
+        "kind": kind,
+    }
+
+
+class TestCpuPlacement:
+    def test_passes_device_none(self, tmp_state_dir):
+        cfg, _ = run_sync(tmp_state_dir, [cpu_gguf("embed")])
+        assert "--device none " in cfg["models"]["embed-Q8_0"]["cmd"]
+
+    def test_device_none_without_gpus_configured(self, tmp_state_dir):
+        """GPU_CPU holds no card, so it does not depend on GPUS naming one."""
+        cfg, _ = run_sync(tmp_state_dir, [cpu_gguf("embed")], gpus={})
+        assert "--device none " in cfg["models"]["embed-Q8_0"]["cmd"]
+
+    def test_params_device_still_wins(self, tmp_state_dir):
+        cfg, _ = run_sync(tmp_state_dir, [cpu_gguf("embed", params={"dev": "Vulkan0"})])
+        cmd = cfg["models"]["embed-Q8_0"]["cmd"]
+        assert "--device" not in cmd
+        assert "-dev Vulkan0" in cmd
+
+    def test_survives_gpus_being_unset(self, tmp_state_dir):
+        """An unknown GPU name degrades to GPU_ALL; "cpu" must not, or the model lands on a card."""
+        cfg, _ = run_sync(tmp_state_dir, [cpu_gguf("embed"), gguf("chat")], gpus={})
+        assert "--device none " in cfg["models"]["embed-Q8_0"]["cmd"]
+
+    def test_embedding_flags_come_from_params(self, tmp_state_dir):
+        """kind picks what the form suggests; the params box stays the only source of flags."""
+        cfg, _ = run_sync(tmp_state_dir, [cpu_gguf("embed", params={"embedding": True, "ngl": 0, "ub": 2048})])
+        cmd = cfg["models"]["embed-Q8_0"]["cmd"]
+        assert "--embedding" in cmd and "-ngl 0" in cmd and "-ub 2048" in cmd
+
+
+class TestCpuRouting:
+    def test_runs_beside_every_gpu_set(self, tmp_state_dir):
+        cfg, _ = run_sync(tmp_state_dir, [
+            gguf("r1", gpu="r9700"), gguf("b1", gpu="card2"), cpu_gguf("embed"),
+        ])
+        matrix = cfg["routing"]["router"]["settings"]["matrix"]
+        assert matrix["vars"] == {"m0": "r1-Q4_K_M", "m1": "b1-Q4_K_M", "m2": "embed-Q8_0"}
+        assert matrix["sets"] == {"gpus": "(m0) & (m1) & m2"}
+
+    def test_routing_emitted_for_one_busy_gpu(self, tmp_state_dir):
+        """Without a CPU config this returns None; the CPU config is what has to be expressed."""
+        cfg, _ = run_sync(tmp_state_dir, [gguf("r1", gpu="r9700"), cpu_gguf("embed")])
+        matrix = cfg["routing"]["router"]["settings"]["matrix"]
+        assert matrix["sets"] == {"gpus": "(m0) & m1"}
+
+    def test_all_gpus_config_gets_a_set_so_it_cannot_swap_the_cpu_one(self, tmp_state_dir):
+        """A model in no set "can only run on its own", which would evict the embedding model."""
+        cfg, _ = run_sync(tmp_state_dir, [gguf("big"), cpu_gguf("embed")], gpus={})
+        matrix = cfg["routing"]["router"]["settings"]["matrix"]
+        assert matrix["vars"] == {"m0": "embed-Q8_0", "m1": "big-Q4_K_M"}
+        assert matrix["sets"] == {"all_gpus": "(m1) & m0"}
+
+    def test_all_gpus_configs_stay_exclusive_of_each_other(self, tmp_state_dir):
+        cfg, _ = run_sync(tmp_state_dir, [gguf("a"), gguf("b"), cpu_gguf("embed")], gpus={})
+        matrix = cfg["routing"]["router"]["settings"]["matrix"]
+        # "|" keeps a and b alternatives: both span every card, so they never co-run.
+        assert matrix["sets"] == {"all_gpus": "(m1 | m2) & m0"}
+
+    def test_pinned_and_all_gpus_configs_get_separate_sets(self, tmp_state_dir):
+        cfg, _ = run_sync(tmp_state_dir, [gguf("r1", gpu="r9700"), gguf("big"), cpu_gguf("embed")])
+        matrix = cfg["routing"]["router"]["settings"]["matrix"]
+        assert matrix["sets"] == {"gpus": "(m0) & m1", "all_gpus": "(m2) & m1"}
+
+    def test_two_cpu_configs_run_together(self, tmp_state_dir):
+        """An embedder and a reranker both on the CPU must not swap each other out."""
+        cfg, _ = run_sync(tmp_state_dir, [cpu_gguf("embed"), cpu_gguf("rr", kind="rerank")], gpus={})
+        matrix = cfg["routing"]["router"]["settings"]["matrix"]
+        assert matrix["sets"] == {"cpu": "m0 & m1"}
+
+    def test_no_routing_without_a_cpu_config(self, tmp_state_dir):
+        cfg, _ = run_sync(tmp_state_dir, [gguf("a"), gguf("b")], gpus={})
+        assert "routing" not in cfg

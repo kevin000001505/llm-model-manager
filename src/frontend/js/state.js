@@ -9,7 +9,7 @@ const AppState = (() => {
     let lastStorageStr = "";
     let lastCommitsStr = "";
     let selectedBranch = "main";
-    let gpuInfo = { defaults: { backend: "llama", gpu: "all" }, gpus: [], radiance: { enabled: false, gpu: "all" }, strata: { enabled: false, gpu: "all" } };
+    let gpuInfo = { defaults: { backend: "llama", gpu: "all" }, gpus: [], kinds: [], radiance: { enabled: false, gpu: "all" }, strata: { enabled: false, gpu: "all" } };
     let lastQuantData = null;
 
     return {
@@ -47,6 +47,28 @@ const AppState = (() => {
                 "top-p": 0.95,
                 "top-k": 40,
                 "min-p": 0
+            };
+        },
+        // Embeddings: --embedding turns the endpoint on, -ngl 0 keeps the weights off the card
+        // (the cpu placement also passes --device none). No "pooling": llama.cpp's default is
+        // "use model default if unspecified", so the GGUF's own pooling type is the right one.
+        // An embedding model is non-causal, so the batch sizes have to be at least the context.
+        getEmbeddingDefaultParams() {
+            return {
+                "embedding": true,
+                "ngl": 0,
+                "t": 4,
+                "c": 2048,
+                "b": 2048,
+                "ub": 2048
+            };
+        },
+        // --reranking sets embedding mode AND pooling type RANK itself, so neither is repeated.
+        getRerankDefaultParams() {
+            return {
+                "reranking": true,
+                "ngl": 0,
+                "t": 4
             };
         },
         // radiance.yaml keys, not llama-server flags: what radiance's own one-card R9700 fleet

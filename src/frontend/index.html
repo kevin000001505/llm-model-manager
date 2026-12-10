@@ -67,8 +67,16 @@
                                 <option value="radiance">radiance (.rad, AMD)</option>
                             </select>
                         </div>
-                        <div id="gpu_container" class="flex-1 hidden">
-                            <label class="block text-sm text-gray-400">GPU</label>
+                        <div id="kind_container" class="flex-1">
+                            <label class="block text-sm text-gray-400">Kind</label>
+                            <select id="kind" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-2 text-white focus:ring-blue-500 disabled:opacity-50">
+                                <option value="chat">Chat (/v1/chat/completions)</option>
+                                <option value="embedding">Embedding (/v1/embeddings)</option>
+                                <option value="rerank">Rerank (/v1/rerank)</option>
+                            </select>
+                        </div>
+                        <div id="gpu_container" class="flex-1">
+                            <label class="block text-sm text-gray-400">Placement</label>
                             <select id="gpu" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-2 text-white focus:ring-blue-500 disabled:opacity-50">
                                 <option value="all">All GPUs</option>
                             </select>

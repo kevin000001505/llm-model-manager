@@ -11,9 +11,9 @@ import docker as docker_sdk
 
 from backend import config as cfg
 from backend.config import (
-    BACKEND_LLAMA, BACKEND_RADIANCE, BACKEND_STRATA, CACHE_DIR, CONFIG_PATH, GPU_ALL, LLAMA_SHORT_FLAGS,
-    LLAMA_SWAP_CONTAINER, QUANT_REGEX, RADIANCE_CONFIG_EXT, RADIANCE_EXT, RADIANCE_LABEL, RADIANCE_PORT, SERVED_DIR,
-    SOURCE_LOCAL, STRATA_LABEL, STRATA_PORT,
+    BACKEND_LLAMA, BACKEND_RADIANCE, BACKEND_STRATA, CACHE_DIR, CONFIG_PATH, GPU_ALL, GPU_CPU,
+    LLAMA_SHORT_FLAGS, LLAMA_SWAP_CONTAINER, QUANT_REGEX, RADIANCE_CONFIG_EXT, RADIANCE_EXT, RADIANCE_LABEL,
+    RADIANCE_PORT, SERVED_DIR, SOURCE_LOCAL, STRATA_LABEL, STRATA_PORT,
 )
 from backend.state import iter_configs, load_state, save_state
 
@@ -48,15 +48,16 @@ def restart_llama_swap() -> None:
 
 
 def gpu_placement(data: dict) -> str:
-    """The GPUS name a config runs on, or GPU_ALL. radiance always runs on RADIANCE_GPU; a name
-    that has since left GPUS falls back to GPU_ALL."""
+    """The GPUS name a config runs on, GPU_ALL, or GPU_CPU. radiance always runs on RADIANCE_GPU;
+    a name that has since left GPUS falls back to GPU_ALL. GPU_CPU needs no card, so it survives
+    whatever GPUS says."""
     if data.get("backend") == BACKEND_RADIANCE:
         gpu = cfg.RADIANCE_GPU or GPU_ALL
     elif data.get("backend") == BACKEND_STRATA:
         gpu = cfg.STRATA_GPU or GPU_ALL
     else:
         gpu = data.get("gpu") or GPU_ALL
-    if gpu != GPU_ALL and gpu not in cfg.GPUS:
+    if gpu not in (GPU_ALL, GPU_CPU) and gpu not in cfg.GPUS:
         log.warning(f"GPU '{gpu}' is not in GPUS {list(cfg.GPUS)}; using all GPUs.")
         return GPU_ALL
     return gpu
@@ -201,27 +202,47 @@ def strata_entry(name: str, params: dict) -> dict:
 
 
 def matrix_routing(placements: dict):
-    """llama-swap matrix routing for GPU placement: models on different GPUs run together, a new
-    model on a busy GPU swaps out the one there, and a GPU_ALL model runs alone (it is in no set).
-    None when fewer than two GPUs have models: llama-swap's default of one model at a time is the
-    same thing then."""
-    names, clauses = {}, []
+    """llama-swap matrix routing for placement: models on different GPUs run together, a new model
+    on a busy GPU swaps out the one there, and a GPU_ALL model runs alone among the cards.
+
+    A GPU_CPU model holds no card, so it is ANDed into every set and runs beside anything. Set
+    membership is what makes that work: "A model that appears in no set can only run on its own"
+    (llama-swap docs/config.example.yaml), and "a set [a, b, c] also permits any subset of itself",
+    so `(chat) & embed` allows chat alone, embed alone, or both. That subset rule is also why
+    GPU_ALL models are normally left OUT of the sets -- being in none is what keeps them
+    exclusive -- and why they have to be named in a set of their own once a CPU config exists,
+    or they would swap it out on every request.
+
+    None when there is nothing to express: fewer than two GPUs have models and no config is on the
+    CPU. llama-swap's default of one model at a time is the same thing then."""
+    names = {}
+
+    def var_for(model_id: str) -> str:
+        var = f"m{len(names)}"  # model IDs may hold characters the set expressions don't take
+        names[var] = model_id
+        return var
+
+    clauses = []
     for gpu in cfg.GPUS:
         members = [model_id for model_id, g in placements.items() if g == gpu]
-        if not members:
-            continue
-        refs = []
-        for model_id in members:
-            var = f"m{len(names)}"  # model IDs may hold characters the set expressions don't take
-            names[var] = model_id
-            refs.append(var)
-        clauses.append("(" + " | ".join(refs) + ")")
-    if len(clauses) < 2:
+        if members:
+            clauses.append("(" + " | ".join(var_for(model_id) for model_id in members) + ")")
+    cpu_refs = [var_for(model_id) for model_id, g in placements.items() if g == GPU_CPU]
+
+    if len(clauses) < 2 and not cpu_refs:
         return None
-    return {"router": {"use": "matrix", "settings": {"matrix": {
-        "vars": names,
-        "sets": {"gpus": " & ".join(clauses)},
-    }}}}
+
+    sets = {}
+    if clauses:
+        sets["gpus"] = " & ".join(clauses + cpu_refs)
+    if cpu_refs:
+        all_members = [model_id for model_id, g in placements.items() if g == GPU_ALL]
+        if all_members:
+            alternatives = " | ".join(var_for(model_id) for model_id in all_members)
+            sets["all_gpus"] = " & ".join([f"({alternatives})"] + cpu_refs)
+        if not sets:
+            sets["cpu"] = " & ".join(cpu_refs)
+    return {"router": {"use": "matrix", "settings": {"matrix": {"vars": names, "sets": sets}}}}
 
 
 def sync_system(state: dict, restart: bool = True) -> None:
@@ -378,9 +399,14 @@ def sync_system(state: dict, restart: bool = True) -> None:
 
         gpu = gpu_placement(data)
         # Pin the config to its card(s), unless the params already pick devices themselves.
-        if cfg.GPUS and not ({"dev", "device"} & params.keys()):
-            devices = list(cfg.GPUS.values()) if gpu == GPU_ALL else [cfg.GPUS[gpu]]
-            cmd_args.extend(["--device", ",".join(devices)])
+        if not ({"dev", "device"} & params.keys()):
+            if gpu == GPU_CPU:
+                # llama.cpp's own value for don't-offload, so this needs no per-backend env var
+                # and holds no VRAM beyond whatever the backend registers for itself.
+                cmd_args.extend(["--device", "none"])
+            elif cfg.GPUS:
+                devices = list(cfg.GPUS.values()) if gpu == GPU_ALL else [cfg.GPUS[gpu]]
+                cmd_args.extend(["--device", ",".join(devices)])
         # Token counters on /metrics for the exporter (docker-compose.metrics.yml).
         if "metrics" not in params:
             cmd_args.append("--metrics")
@@ -417,7 +443,10 @@ def sync_system(state: dict, restart: bool = True) -> None:
         # radiance and Strata load, plan and warm up before /health answers 200.
         swap_config["healthCheckTimeout"] = 900
     swap_config["models"] = swap_models
-    routing = matrix_routing(placements) if cfg.GPUS else None
+    # Not gated on GPUS any more: a CPU config needs routing to keep its place even on a box with
+    # no GPUS set, where every other config is GPU_ALL. matrix_routing returns None when the
+    # placements say nothing llama-swap's default does not already do.
+    routing = matrix_routing(placements)
     if routing:
         swap_config["routing"] = routing
 
