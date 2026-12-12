@@ -210,6 +210,9 @@ def prepare(image: str, args: str = "") -> dict:
     llama-swap health check should not have to sit through that. `--download-only` does the
     download and the checksums and exits, so the first real request starts an engine that only
     has to load. It needs no GPU, so it can run while another model holds the card.
+   
+    It is given the manager's HF token: the weights come from the Hub, and anonymous downloads
+    are rate-limited.
     """
     image = validate_image(image)
     tokens = validate_args(args)
@@ -226,6 +229,9 @@ def prepare(image: str, args: str = "") -> dict:
         tokens = ["--weights-dir", "/weights"] + tokens
     client.containers.run(
         image, [*tokens, "--download-only"], name=PREPARE_NAME, detach=True, volumes=volumes,
+        # Anonymous Hub downloads are rate-limited, and this one is ~180 files. The token is
+        # handed to the container's environment, never into a command written to disk.
+        environment={"HF_TOKEN": cfg.PAITON_HF_TOKEN} if cfg.PAITON_HF_TOKEN else None,
     )
     log.info(f"Preparing {image} ({' '.join(tokens)}): downloading its weights into the cache.")
     return {"status": f"Downloading the weights of {image} into the cache.", "image": image}

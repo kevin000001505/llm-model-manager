@@ -201,6 +201,22 @@ class TestPrepareAndPull:
         kwargs = client.containers.run.call_args[1]
         assert kwargs["name"] == "paiton-prepare" and kwargs["detach"] is True
         assert kwargs["volumes"] == {CACHE: {"bind": "/models/cache", "mode": "rw"}}
+        assert kwargs["environment"] is None  # no token configured in this fixture
+
+    def test_prepare_passes_the_hf_token_when_there_is_one(self, paiton_on):
+        client = MagicMock()
+        client.containers.get.side_effect = _not_found()
+        with patch("backend.paiton._client", return_value=client), \
+                patch("backend.config.PAITON_HF_TOKEN", "hf_test"):
+            paiton_mod.prepare(IMAGE)
+        assert client.containers.run.call_args[1]["environment"] == {"HF_TOKEN": "hf_test"}
+
+    def test_the_serving_command_never_carries_the_token(self, tmp_state_dir, paiton_on):
+        """A serving command is written into llama-swap's config.yaml: keep secrets out of it."""
+        from backend.sync import paiton_entry
+        with patch("backend.config.PAITON_HF_TOKEN", "hf_test"):
+            entry = paiton_entry("qwen4-35b", {"image": IMAGE, "args": "", "model": ""})
+        assert "hf_test" not in entry["cmd"] and "HF_TOKEN" not in entry["cmd"]
 
     def test_prepare_refuses_while_one_runs(self, paiton_on):
         client = MagicMock()

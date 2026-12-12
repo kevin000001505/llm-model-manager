@@ -115,6 +115,10 @@ PAITON_GPU = os.environ.get("PAITON_GPU", "")  # the GPUS entry Paiton runs on (
 PAITON_GROUPS = [g.strip() for g in os.environ.get("PAITON_GROUPS", "").split(",") if g.strip()]
 # Optional: a host folder of already-downloaded Paiton weights, mounted read-only at /weights.
 PAITON_WEIGHTS_HOST = os.environ.get("PAITON_WEIGHTS_HOST", "")
+# The prepare run downloads from the Hub, and anonymous downloads are rate-limited: pass the
+# manager's own token to it. Serving needs no token (the weights are in the cache by then), which
+# is just as well -- a serving command is written into llama-swap's config.yaml on disk.
+PAITON_HF_TOKEN = os.environ.get("HF_TOKEN", "")
 PAITON_PORT = 8000
 PAITON_LABEL = "llm-model-manager.paiton"
 
