@@ -51,17 +51,10 @@ CPU_DEFAULT_KINDS = (KIND_EMBEDDING, KIND_RERANK)
 BACKEND_LLAMA = "llama"
 BACKEND_RADIANCE = "radiance"
 BACKEND_STRATA = "strata"
-BACKEND_PAITON = "paiton"
 BACKENDS = (BACKEND_LLAMA, BACKEND_RADIANCE)  # what /api/setup (the HF download form) accepts
-# Paiton and Strata serve what their own image holds, so neither is in BACKENDS: the HF download
-# form cannot make one. They are registered from their own panel (/api/paiton, /api/strata).
-PANEL_BACKENDS = (BACKEND_PAITON, BACKEND_STRATA)
-# The box's main engine, shown first in the UI. It may be a PANEL_BACKENDS one, which the deploy
-# form cannot start: DEFAULT_FORM_BACKEND is what that form falls back to.
-DEFAULT_BACKEND = os.environ.get("DEFAULT_BACKEND", BACKEND_PAITON)
 # What the deploy form starts on. radiance falls back to llama.cpp while it is off (MODELS_HOST
 # unset), and a DEFAULT_GPU that isn't a GPUS name falls back to RADIANCE_GPU, then to all cards.
-DEFAULT_FORM_BACKEND = os.environ.get("DEFAULT_FORM_BACKEND", BACKEND_RADIANCE)
+DEFAULT_BACKEND = os.environ.get("DEFAULT_BACKEND", BACKEND_RADIANCE)
 DEFAULT_GPU = os.environ.get("DEFAULT_GPU", "r9700")
 
 # radiance runs as a sibling container that llama-swap starts through the docker socket, so its
@@ -92,35 +85,6 @@ STRATA_GPU = os.environ.get("STRATA_GPU", "")  # the GPUS entry Strata runs on (
 STRATA_GROUPS = [g.strip() for g in os.environ.get("STRATA_GROUPS", "").split(",") if g.strip()]  # host render/video GIDs
 STRATA_PORT = 8080
 STRATA_LABEL = "llm-model-manager.strata"
-
-# Paiton (https://github.com/Eliovp-BV/paiton-vllm-plugin, AMD RDNA4 gfx1201) is a third sibling
-# container, and the one this box serves chat models with. Its images are prebuilt and published
-# on ghcr.io: the engine (a pinned vLLM + ROCm + the Paiton plugin and kernels) is baked in, and
-# the first start downloads that image's weight set into PAITON_CACHE_HOST, checksums it, and
-# keeps the compile caches beside it. So a paiton config names an IMAGE, not a HF repo, and the
-# manager downloads nothing itself. Unset PAITON_CACHE_HOST: backend off.
-PAITON_CACHE_HOST = os.environ.get("PAITON_CACHE_HOST", "")
-PAITON_IMAGE = os.environ.get(
-    "PAITON_IMAGE",
-    "ghcr.io/eliovp/paiton-vllm-plugin:qwen4-35b-a3b-rocm10-vllm029-20261211-r2.3",
-)
-# The model id the image's own OpenAI server answers to ("qwen4" for the Qwen4-35B-A3B image).
-# llama-swap's id is the config name, so its entry rewrites the name with useModelName.
-PAITON_MODEL_NAME = os.environ.get("PAITON_MODEL_NAME", "qwen4")
-# Default entrypoint options for a new config. 4-bit weights (44.6 GB, 262144 tokens of context)
-# rather than the image's own 3-bit default.
-# An empty PAITON_ARGS from compose still means this default, not "no options".
-PAITON_ARGS = os.environ.get("PAITON_ARGS") or "--weights 4bit"
-PAITON_GPU = os.environ.get("PAITON_GPU", "")  # the GPUS entry Paiton runs on (it needs the card)
-PAITON_GROUPS = [g.strip() for g in os.environ.get("PAITON_GROUPS", "").split(",") if g.strip()]
-# Optional: a host folder of already-downloaded Paiton weights, mounted read-only at /weights.
-PAITON_WEIGHTS_HOST = os.environ.get("PAITON_WEIGHTS_HOST", "")
-# The prepare run downloads from the Hub, and anonymous downloads are rate-limited: pass the
-# manager's own token to it. Serving needs no token (the weights are in the cache by then), which
-# is just as well -- a serving command is written into llama-swap's config.yaml on disk.
-PAITON_HF_TOKEN = os.environ.get("HF_TOKEN", "")
-PAITON_PORT = 8000
-PAITON_LABEL = "llm-model-manager.paiton"
 
 # --- Patterns ---
 QUANT_REGEX = r'[-._]((?:UD-)?[A-Za-z]*Q[0-9][A-Za-z0-9_]*|BF16|F16|F32|MXFP4_MOE)(?:-\d{5}-of-\d{5})?\.gguf$'

@@ -11,10 +11,9 @@ import docker as docker_sdk
 
 from backend import config as cfg
 from backend.config import (
-    BACKEND_LLAMA, BACKEND_PAITON, BACKEND_RADIANCE, BACKEND_STRATA, CACHE_DIR, CONFIG_PATH,
-    GPU_ALL, GPU_CPU, LLAMA_SHORT_FLAGS, LLAMA_SWAP_CONTAINER, PAITON_LABEL, QUANT_REGEX,
-    RADIANCE_CONFIG_EXT, RADIANCE_EXT, RADIANCE_LABEL, RADIANCE_PORT, SERVED_DIR, SOURCE_LOCAL,
-    STRATA_LABEL, STRATA_PORT,
+    BACKEND_LLAMA, BACKEND_RADIANCE, BACKEND_STRATA, CACHE_DIR, CONFIG_PATH, GPU_ALL, GPU_CPU,
+    LLAMA_SHORT_FLAGS, LLAMA_SWAP_CONTAINER, QUANT_REGEX, RADIANCE_CONFIG_EXT, RADIANCE_EXT, RADIANCE_LABEL,
+    RADIANCE_PORT, SERVED_DIR, SOURCE_LOCAL, STRATA_LABEL, STRATA_PORT,
 )
 from backend.state import iter_configs, load_state, save_state
 
@@ -26,9 +25,9 @@ SAFE_ARG = re.compile(r"^[A-Za-z0-9_./:=,+@-]+$")
 
 
 def stop_sibling_containers(client) -> None:
-    """radiance, Strata and Paiton containers are llama-swap's siblings, not its children: a
-    llama-swap restart would leave them running and holding the card, so stop them first."""
-    for label, timeout in ((RADIANCE_LABEL, 60), (STRATA_LABEL, 120), (PAITON_LABEL, 120)):
+    """radiance and Strata containers are llama-swap's siblings, not its children: a llama-swap
+    restart would leave them running and holding the card, so stop them first."""
+    for label, timeout in ((RADIANCE_LABEL, 60), (STRATA_LABEL, 120)):
         for container in client.containers.list(filters={"label": f"{label}=1"}):
             try:
                 container.stop(timeout=timeout)
@@ -49,16 +48,13 @@ def restart_llama_swap() -> None:
 
 
 def gpu_placement(data: dict) -> str:
-    """The GPUS name a config runs on, GPU_ALL, or GPU_CPU. Each sibling-container backend always
-    runs on its own card (RADIANCE_GPU, STRATA_GPU, PAITON_GPU);
+    """The GPUS name a config runs on, GPU_ALL, or GPU_CPU. radiance always runs on RADIANCE_GPU;
     a name that has since left GPUS falls back to GPU_ALL. GPU_CPU needs no card, so it survives
     whatever GPUS says."""
     if data.get("backend") == BACKEND_RADIANCE:
         gpu = cfg.RADIANCE_GPU or GPU_ALL
     elif data.get("backend") == BACKEND_STRATA:
         gpu = cfg.STRATA_GPU or GPU_ALL
-    elif data.get("backend") == BACKEND_PAITON:
-        gpu = cfg.PAITON_GPU or GPU_ALL
     else:
         gpu = data.get("gpu") or GPU_ALL
     if gpu not in (GPU_ALL, GPU_CPU) and gpu not in cfg.GPUS:
@@ -205,62 +201,6 @@ def strata_entry(name: str, params: dict) -> dict:
     }
 
 
-def paiton_container_name(name: str) -> str:
-    return "paiton-" + re.sub(r"[^A-Za-z0-9_.-]", "-", name)
-
-
-def paiton_entry(name: str, params: dict) -> dict:
-    """llama-swap model entry that runs a Paiton image in its own container on the llama-swap
-    network. The image holds the engine and its gfx1201 kernels; its first start downloads that
-    weight set into PAITON_CACHE_HOST (/models/cache) and checksums it, which on a 45 GB set is
-    an hour or more, so healthCheckTimeout below has to cover it.
-
-    The image's OpenAI server answers to its own model id ("qwen4"), not to the config name
-    llama-swap's requests carry, so the entry rewrites it with useModelName rather than making
-    the user name every config after the image.
-    """
-    from backend import paiton
-
-    image = paiton.validate_image(params.get("image") or cfg.PAITON_IMAGE)
-    args = paiton.validate_args(params.get("args") or "")
-    port = paiton.image_port(image)
-    served = str(params.get("model") or paiton.image_model_name(image))
-    container = paiton_container_name(name)
-    run = [
-        "docker", "run", "--rm", "--init", "--name", container,
-        "--label", f"{PAITON_LABEL}=1", "--network", cfg.LLAMA_NET,
-        "--device", "/dev/kfd", "--device", "/dev/dri",
-    ]
-    for gid in cfg.PAITON_GROUPS:
-        run.extend(["--group-add", gid])
-    run.extend([
-        # ElioVP's own launcher runs the image with --ipc host; vLLM's workers need the shared
-        # memory, and Docker's default seccomp profile refuses calls the ROCm runtime makes.
-        "--ipc", "host", "--security-opt", "seccomp=unconfined", "--ulimit", "memlock=-1:-1",
-        # RDNA4: one hardware queue keeps decode in its fast path (about 4x), per Paiton's docs.
-        "-e", "GPU_MAX_HW_QUEUES=1",
-        "-v", f"{cfg.PAITON_CACHE_HOST}:/models/cache",
-    ])
-    if cfg.PAITON_WEIGHTS_HOST:
-        run.extend(["-v", f"{cfg.PAITON_WEIGHTS_HOST}:/weights:ro"])
-        args = ["--weights-dir", "/weights"] + args
-    run.append(image)
-    run.extend(args)
-    bad = [a for a in run if not SAFE_ARG.match(a)]
-    if bad:
-        raise ValueError(f"unsafe characters in paiton command: {bad}")
-    inner = " ".join(run)
-    return {
-        # A container left over from a llama-swap crash would block the name; remove it first.
-        "cmd": f"sh -c 'docker rm -f {container} >/dev/null 2>&1; exec {inner} >/proc/1/fd/1 2>&1'",
-        # vLLM drains its workers on SIGTERM; a 35B on one card needs more than Docker's 10 s.
-        "cmdStop": f"docker stop -t 120 {container}",
-        "proxy": f"http://{container}:{port}",
-        "useModelName": served,
-        "unloadTimeout": 130,
-    }
-
-
 def matrix_routing(placements: dict):
     """llama-swap matrix routing for placement: models on different GPUs run together, a new model
     on a busy GPU swaps out the one there, and a GPU_ALL model runs alone among the cards.
@@ -327,8 +267,7 @@ def sync_system(state: dict, restart: bool = True) -> None:
 
     swap_models = {}
     placements = {}
-    has_sibling = False  # radiance, Strata or Paiton: all load for minutes before /health answers
-    has_paiton = False
+    has_sibling = False  # radiance or Strata: both load for minutes before /health answers
     state_changed = False
 
     for name, data in iter_configs(state):
@@ -341,20 +280,6 @@ def sync_system(state: dict, restart: bool = True) -> None:
         mmproj = data.get("mmproj", "")
         params = data.get("params", {})
         backend = data.get("backend") or BACKEND_LLAMA
-
-        if backend == BACKEND_PAITON:
-            # The image holds the engine and fetches its own weights: no HF snapshot to check.
-            if not cfg.PAITON_CACHE_HOST:
-                log.warning(f"Skipping paiton config {name}: PAITON_CACHE_HOST is not set.")
-                continue
-            try:
-                swap_models[name] = paiton_entry(name, params)
-            except ValueError as e:
-                log.error(f"Skipping paiton config {name}: {e}")
-                continue
-            placements[name] = gpu_placement(data)
-            has_sibling = has_paiton = True
-            continue
 
         if backend == BACKEND_STRATA:
             # Strata keeps its own model files (STRATA_DATA_HOST), so there is no HF snapshot to check.
@@ -515,12 +440,8 @@ def sync_system(state: dict, restart: bool = True) -> None:
 
     swap_config = {}
     if has_sibling:
-        # radiance, Strata and Paiton load, plan and warm up before /health answers 200. A Paiton
-        # image whose weight set is not in the cache yet downloads and checksums 45 GB first,
-        # which no health check should have to sit through: the panel's Prepare button
-        # (paiton.prepare) does that once, out of the serving path. 30 minutes covers a prepared
-        # image that has to compile for changed settings, not a cold download.
-        swap_config["healthCheckTimeout"] = 1800 if has_paiton else 900
+        # radiance and Strata load, plan and warm up before /health answers 200.
+        swap_config["healthCheckTimeout"] = 900
     swap_config["models"] = swap_models
     # Not gated on GPUS any more: a CPU config needs routing to keep its place even on a box with
     # no GPUS set, where every other config is GPU_ALL. matrix_routing returns None when the

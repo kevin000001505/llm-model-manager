@@ -6,7 +6,7 @@ container runs with pid: host). Temperatures, fans and power are left to node-ex
 hwmon collector.
 
 LLM: asks llama-swap which models are loaded and re-exports each one's /metrics
-(llama-server --metrics, radiance, Strata, Paiton's vLLM) with model, backend and gpu labels. Models that are
+(llama-server --metrics, radiance, Strata) with model, backend and gpu labels. Models that are
 not loaded are never contacted, so a scrape can't start one.
 
 Config (env):
@@ -14,7 +14,6 @@ Config (env):
   GPUS             r9700:Vulkan0                         card name by llama.cpp device
   RADIANCE_GPU     r9700
   STRATA_GPU       r9700
-  PAITON_GPU       r9700
   LLAMA_SWAP       http://llama-swap:8080
   PORT             9835
 """
@@ -41,7 +40,6 @@ GPU_BY_PCI = {pci: name for name, pci in pairs("GPU_PCI").items()}
 GPU_BY_DEVICE = {dev: name for name, dev in pairs("GPUS").items()}
 RADIANCE_GPU = os.environ.get("RADIANCE_GPU", "")
 STRATA_GPU = os.environ.get("STRATA_GPU", "")
-PAITON_GPU = os.environ.get("PAITON_GPU", "")
 LLAMA_SWAP = os.environ.get("LLAMA_SWAP", "http://llama-swap:8080")
 PORT = int(os.environ.get("PORT", "9835"))
 TIMEOUT = 3
@@ -161,8 +159,6 @@ def upstream_url(proxy):
 
 def placement(model):
     cmd = model.get("cmd", "")
-    if "llm-model-manager.paiton" in cmd or "paiton-" in model.get("proxy", ""):
-        return "paiton", PAITON_GPU or RADIANCE_GPU or "all"
     if "llm-model-manager.strata" in cmd or "strata-" in model.get("proxy", ""):
         return "strata", STRATA_GPU or RADIANCE_GPU or "all"
     if "radiance" in model.get("proxy", "") or " docker run " in f" {cmd} ":

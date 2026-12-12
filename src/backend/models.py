@@ -11,9 +11,7 @@ class ModelSetup(BaseModel):
     original_name: str = ""
     parameters: str
     revision: str = "latest"
-    backend: str = "llama"  # "llama" (GGUF via llama-server) or "radiance" (.rad container).
-    # "paiton" and "strata" configs are not made here: their panels register them (backend.config
-    # PANEL_BACKENDS), because the image or preset holds the weights and there is nothing to fetch.
+    backend: str = "llama"  # "llama" (GGUF via llama-server) or "radiance" (.rad container)
     gpu: str = "all"  # a GPUS name, "all", or "cpu" (no card: --device none)
     kind: str = "chat"  # "chat", "embedding" or "rerank" (backend.config.KINDS)
 
@@ -31,21 +29,6 @@ class RadConvertReq(BaseModel):
     source: str  # a HF repo id (owner/name) or a checkpoint folder under /models
     name: str  # the output file's name, without .rad
     method: str = "auto"  # "auto" (generic 4-bit, round to nearest) or a stock recipe file name
-
-
-class PaitonSetup(BaseModel):
-    """Serve a Paiton image (ghcr.io/eliovp/paiton-vllm-plugin:TAG) as a llama-swap model."""
-    name: str  # the llama-swap model id
-    image: str = ""  # the image reference; empty means PAITON_IMAGE
-    args: str = ""  # entrypoint options, e.g. "--weights 4bit --max-num-seqs 4"
-    model: str = ""  # the id the image's own server answers to; empty means the catalogue's
-    label: str = ""  # shown in the UI, e.g. "Qwen4-35B-A3B 4-bit"
-    original_name: str = ""  # set when editing: the config this one replaces
-
-
-class PaitonImageReq(BaseModel):
-    image: str = ""
-    args: str = ""
 
 
 class StrataSetup(BaseModel):

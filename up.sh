@@ -12,17 +12,14 @@ case "${1:-help}" in
       *)      echo "Unknown LLAMA_BACKEND: $BACKEND (expected 'cuda' or 'vulkan')"; exit 1 ;;
     esac
     EXTRA=()
-    EXTRAS=""
-    [ "${RADIANCE:-0}" = 1 ] && EXTRA+=(-f docker-compose.radiance.yml) && EXTRAS="$EXTRAS + radiance"
-    [ "${PAITON:-0}" = 1 ] && EXTRA+=(-f docker-compose.paiton.yml) && EXTRAS="$EXTRAS + paiton"
-    echo "Starting with backend: $BACKEND$EXTRAS"
+    [ "${RADIANCE:-0}" = 1 ] && EXTRA=(-f docker-compose.radiance.yml)
+    echo "Starting with backend: $BACKEND${EXTRA:+ + radiance}"
     docker compose -f docker-compose.yml -f "$OVERRIDE" "${EXTRA[@]}" up -d --build
     ;;
   down)
     BACKEND="${LLAMA_BACKEND:-cuda}"
     EXTRA=()
-    [ "${RADIANCE:-0}" = 1 ] && EXTRA+=(-f docker-compose.radiance.yml)
-    [ "${PAITON:-0}" = 1 ] && EXTRA+=(-f docker-compose.paiton.yml)
+    [ "${RADIANCE:-0}" = 1 ] && EXTRA=(-f docker-compose.radiance.yml)
     docker compose -f docker-compose.yml -f "docker-compose.${BACKEND}.yml" "${EXTRA[@]}" down
     ;; 
   *)
@@ -32,7 +29,5 @@ case "${1:-help}" in
     echo "  down    Stop containers"
     echo ""
     echo "  LLAMA_BACKEND=vulkan $0 up   # Vulkan backend"
-    echo "  PAITON=1 $0 up               # + the Paiton backend (AMD RDNA4)"
-    echo "  RADIANCE=1 $0 up             # + the radiance backend"
     ;;
 esac
