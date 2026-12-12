@@ -1,0 +1,38 @@
+# Paiton backend (https://github.com/Eliovp-BV/paiton-vllm-plugin, AMD RDNA4 / gfx1201).
+# llama-swap starts each paiton config as a sibling container through the docker socket, so this
+# grants llama-swap root on the host -- the same bargain docker-compose.radiance.yml makes.
+# Add to COMPOSE_FILE, or run `PAITON=1 ./up.sh up`.
+#
+# Paiton's images are prebuilt and published (ghcr.io/eliovp/paiton-vllm-plugin:TAG): a pinned
+# vLLM, ROCm, Torch and the Paiton plugin with its gfx1201 kernels, all inside the image. Nothing
+# is built here and the manager downloads no weights: the first start of an image fetches its own
+# weight set into PAITON_CACHE and checksums it, and the compile caches live beside it. Pull the
+# image and press "Download weights" in the Paiton panel before the first request.
+services:
+  llm-model-manager:
+    environment:
+      # The HOST folder of the image's /models/cache: its weights and compile caches.
+      # 4-bit Qwen4-35B-A3B is 44.6 GB there, on top of about 42 GB for the image itself.
+      - PAITON_CACHE_HOST=${PAITON_CACHE:-${MODELS}/paiton}
+      - PAITON_IMAGE=${PAITON_IMAGE:-ghcr.io/eliovp/paiton-vllm-plugin:qwen4-35b-a3b-rocm10-vllm029-20261211-r2.3}
+      # Default entrypoint options for a new config. Empty here keeps the backend's own default,
+      # `--weights 4bit` (W4A8, 262,144 tokens of context per request).
+      - PAITON_ARGS=${PAITON_ARGS:-}
+      - PAITON_MODEL_NAME=${PAITON_MODEL_NAME:-qwen4}
+      - PAITON_GPU=${PAITON_GPU:-}
+      - PAITON_GROUPS=${RENDER_GID:?set RENDER_GID in .env},${VIDEO_GID:?set VIDEO_GID in .env}
+      # Optional: a host folder of weights already downloaded by ElioVP's own launcher, mounted
+      # read-only at /weights (the image's --weights-dir).
+      - PAITON_WEIGHTS_HOST=${PAITON_WEIGHTS:-}
+      # The box's main engine, shown first in the UI. The HF deploy form cannot make a paiton
+      # config (the image holds the weights), so DEFAULT_FORM_BACKEND is what that form starts on.
+      - DEFAULT_BACKEND=${DEFAULT_BACKEND:-paiton}
+      - LLAMA_NET=${LLAMA_NET:-llm-llama-net}
+
+  llama-swap:
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  llm-exporter:
+    environment:
+      - PAITON_GPU=${PAITON_GPU:-}

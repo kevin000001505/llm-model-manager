@@ -26,11 +26,12 @@ class TestHtmlStructure:
             "/js/ws.js",
             "/js/form.js",
             "/js/power.js",
+            "/js/paiton.js",
             "/js/strata.js",
             "/js/radiance.js",
             "/js/app.js",
         ]
-        assert len(srcs) == 12, f"Expected 12 script tags, found {len(srcs)}"
+        assert len(srcs) == 13, f"Expected 13 script tags, found {len(srcs)}"
         for src in expected:
             assert src in srcs, f"Missing script: {src}"
 

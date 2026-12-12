@@ -194,14 +194,16 @@ class TestRadiance:
     @patch("backend.sync.docker_sdk")
     def test_restart_stops_radiance_first(self, mock_docker):
         client = MagicMock()
-        rad_box, strata_box = MagicMock(), MagicMock()
+        rad_box, strata_box, paiton_box = MagicMock(), MagicMock(), MagicMock()
         client.containers.list.side_effect = lambda filters: {
             "llm-model-manager.radiance=1": [rad_box], "llm-model-manager.strata=1": [strata_box],
+            "llm-model-manager.paiton=1": [paiton_box],
         }[filters["label"]]
         mock_docker.from_env.return_value = client
         restart_llama_swap()
         rad_box.stop.assert_called_once_with(timeout=60)
         strata_box.stop.assert_called_once_with(timeout=120)
+        paiton_box.stop.assert_called_once_with(timeout=120)
         client.containers.get.return_value.restart.assert_called_once()
 
 
@@ -238,9 +240,12 @@ class TestValidatePlacement:
     def gpus(self):
         # dev.sh test loads .env, so pin every backend setting get_gpus reports.
         with patch("backend.config.GPUS", GPUS), patch("backend.config.RADIANCE_GPU", "r9700"), \
-                patch("backend.config.DEFAULT_BACKEND", "radiance"), patch("backend.config.DEFAULT_GPU", "r9700"), \
+                patch("backend.config.DEFAULT_BACKEND", "paiton"), \
+                patch("backend.config.DEFAULT_FORM_BACKEND", "radiance"), \
+                patch("backend.config.DEFAULT_GPU", "r9700"), \
                 patch("backend.config.MODELS_HOST", "/opt/models"), \
-                patch("backend.config.STRATA_DATA_HOST", ""), patch("backend.config.STRATA_GPU", ""):
+                patch("backend.config.STRATA_DATA_HOST", ""), patch("backend.config.STRATA_GPU", ""), \
+                patch("backend.config.PAITON_CACHE_HOST", ""), patch("backend.config.PAITON_GPU", ""):
             yield
 
     def test_radiance_forced_onto_its_gpu(self):
@@ -266,13 +271,16 @@ class TestValidatePlacement:
         (dict(DEFAULT_GPU="card2"), {"backend": "radiance", "gpu": "card2"}),
         (dict(DEFAULT_GPU="gone"), {"backend": "radiance", "gpu": "r9700"}),
         (dict(DEFAULT_GPU="gone", RADIANCE_GPU=""), {"backend": "radiance", "gpu": "all"}),
-        (dict(DEFAULT_BACKEND="llama"), {"backend": "llama", "gpu": "r9700"}),
-        (dict(DEFAULT_BACKEND="vllm"), {"backend": "llama", "gpu": "r9700"}),
+        (dict(DEFAULT_FORM_BACKEND="llama"), {"backend": "llama", "gpu": "r9700"}),
+        (dict(DEFAULT_FORM_BACKEND="vllm"), {"backend": "llama", "gpu": "r9700"}),
+        # DEFAULT_BACKEND is the box's engine, which the HF form may not be able to make.
+        (dict(DEFAULT_BACKEND="paiton"), {"backend": "radiance", "gpu": "r9700"}),
         (dict(GPUS={}), {"backend": "radiance", "gpu": "all"}),
     ])
     async def test_form_defaults(self, env, expected):
         with patch.multiple("backend.config", **env):
-            assert (await get_gpus())["defaults"] == expected
+            defaults = (await get_gpus())["defaults"]
+        assert {k: v for k, v in defaults.items() if k != "engine"} == expected
 
     def test_radiance_off_without_models_host(self):
         with patch("backend.config.MODELS_HOST", ""):
@@ -315,7 +323,7 @@ class TestValidatePlacement:
     @pytest.mark.asyncio
     async def test_get_gpus(self):
         assert await get_gpus() == {
-            "defaults": {"backend": "radiance", "gpu": "r9700"},
+            "defaults": {"backend": "radiance", "gpu": "r9700", "engine": "paiton"},
             "gpus": [{"name": "r9700", "device": "Vulkan0"}, {"name": "card2", "device": "Vulkan1"}],
             "cpu": "cpu",
             "kinds": [
@@ -325,6 +333,7 @@ class TestValidatePlacement:
             ],
             "radiance": {"enabled": True, "gpu": "r9700"},
             "strata": {"enabled": False, "gpu": "all"},
+            "paiton": {"enabled": False, "gpu": "all"},
         }
 
 

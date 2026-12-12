@@ -154,6 +154,39 @@
                 <div id="powerList" class="space-y-3"></div>
                 <p id="powerMsg" class="text-xs mt-2"></p>
             </div>
+            <div id="paitonPanel" class="hidden bg-gray-800 p-4 rounded-lg shadow-lg border border-gray-700 mb-4 shrink-0">
+                <div class="flex justify-between items-baseline mb-2">
+                    <h2 id="paitonTitle" class="text-lg font-bold text-orange-400">Paiton</h2>
+                    <span id="paitonFree" class="text-xs text-gray-500"></span>
+                </div>
+                <p class="text-xs text-gray-500 mb-3">Prebuilt ElioVP images for the R9700 (gfx1201): the engine is in the image, and its first start downloads that image's own weight set into the cache. Pull the image and download its weights before the first request; both take a while.</p>
+                <div id="paitonImages" class="grid gap-2 xl:grid-cols-2"></div>
+                <form id="paitonForm" class="space-y-2 border border-gray-700 rounded p-3 mt-3">
+                    <h3 class="text-sm font-bold text-gray-200">Serve a Paiton image</h3>
+                    <div class="grid gap-2 sm:grid-cols-2">
+                        <label class="block text-xs text-gray-400">Config name (the model id clients send)
+                            <input type="text" id="paiton_name" placeholder="qwen4-35b-a3b" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm">
+                        </label>
+                        <label class="block text-xs text-gray-400">Image
+                            <input type="text" id="paiton_image" placeholder="ghcr.io/eliovp/paiton-vllm-plugin:TAG" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm font-mono">
+                        </label>
+                    </div>
+                    <label class="block text-xs text-gray-400">Entrypoint options
+                        <input type="text" id="paiton_args" placeholder="--weights 4bit" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm font-mono">
+                        <span class="block text-gray-500 mt-0.5">The image's own options, not vLLM's: <code>--weights 4bit|3bit</code>, <code>--kv fp8|bf16</code>, <code>--max-model-len</code>, <code>--max-num-seqs</code>, <code>--thinking on</code>, <code>--vision</code>, <code>--fast-prefill</code>, <code>--prefix-cache</code>. The port and <code>--weights-dir</code> are set for you.</span>
+                    </label>
+                    <label class="block text-xs text-gray-400">The id the image's server answers to (leave empty for the catalogue's)
+                        <input type="text" id="paiton_model" placeholder="qwen4" class="mt-1 w-full bg-gray-700 border-gray-600 rounded p-1 text-white text-sm font-mono">
+                        <span class="block text-gray-500 mt-0.5">llama-swap rewrites each request's model name to this one, so clients only ever use the config name above.</span>
+                    </label>
+                    <div class="flex gap-2">
+                        <button type="submit" id="paiton_submit" class="flex-1 bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold py-1 px-3 rounded transition">Serve</button>
+                        <button type="button" onclick="Paiton.reset()" class="bg-gray-600 hover:bg-gray-500 text-white text-xs py-1 px-3 rounded transition">Clear</button>
+                    </div>
+                </form>
+                <div id="paitonJob" class="mt-3"></div>
+                <p id="paitonMsg" class="text-xs mt-2"></p>
+            </div>
             <div id="radiancePanel" class="hidden bg-gray-800 p-4 rounded-lg shadow-lg border border-gray-700 mb-4 shrink-0">
                 <div class="flex justify-between items-center cursor-pointer" onclick="Radiance.toggle()">
                     <h2 class="text-lg font-bold text-orange-400">radiance: local .rad &amp; 4-bit convert</h2>
@@ -239,6 +272,7 @@
     <script src="/js/ws.js"></script>
     <script src="/js/form.js"></script>
     <script src="/js/power.js"></script>
+    <script src="/js/paiton.js"></script>
     <script src="/js/strata.js"></script>
     <script src="/js/radiance.js"></script>
     <script src="/js/app.js"></script>
@@ -247,6 +281,7 @@
         Ws.connect();
         LocalModels.fetch();
         Power.init();
+        Paiton.init();
         Strata.init();
         Radiance.init();
     </script>

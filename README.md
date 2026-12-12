@@ -16,7 +16,13 @@ Open `http://localhost:8000` → deploy a model → it appears at `http://localh
 ```bash
 LLAMA_BACKEND=vulkan ./up.sh   # AMD Vulkan
 LLAMA_BACKEND=cuda ./up.sh     # NVIDIA CUDA (default)
+PAITON=1 ./up.sh up            # + Paiton (AMD RDNA4, this box's main engine)
+RADIANCE=1 ./up.sh up          # + radiance (AMD RDNA4, .rad containers)
 ```
+
+Four engines can serve at once, each as a llama-swap model: **llama.cpp** (GGUF, every card),
+**Paiton** (prebuilt RDNA4 images — see below), **radiance** (`.rad` containers) and **Strata**
+(prepared packs). The last three run as sibling containers on one card.
 
 ## How It Works
 
@@ -38,6 +44,12 @@ State is persisted in `/models/served/state.json`. Model cache lives at `/models
 | `LOG_LEVEL` | `INFO` | Python log level |
 | `LLAMA_BACKEND` | `cuda` | GPU backend: `cuda`, `vulkan` |
 | `LLAMA_DOCKERFILE` | `Dockerfile.llama.cuda` | llama-swap Dockerfile to use |
+| `DEFAULT_BACKEND` | `paiton` | The box's main engine, shown first in the UI |
+| `DEFAULT_FORM_BACKEND` | `radiance` | What the HF deploy form starts on (`llama` or `radiance`) |
+| `PAITON_CACHE` | `${MODELS}/paiton` | Host folder for Paiton's weights and compile caches |
+| `PAITON_IMAGE` | Qwen4-35B-A3B r2.3 | Default Paiton image |
+| `PAITON_ARGS` | `--weights 4bit` | Default entrypoint options for a new Paiton config |
+| `PAITON_GPU` | *(unset)* | The `GPUS` entry Paiton runs on |
 
 ## API
 
@@ -48,6 +60,10 @@ State is persisted in `/models/served/state.json`. Model cache lives at `/models
 | `GET` | `/api/quants?repo=...` | Available quant variants for a HF repo |
 | `GET` | `/api/commits?repo=...` | Commit history with pin status |
 | `POST` | `/api/setup` | Deploy a model (downloads if needed) |
+| `GET` | `/api/paiton` | Paiton image catalogue, what is pulled, pull and prepare jobs |
+| `POST` | `/api/paiton` | Serve a Paiton image as a llama-swap model |
+| `POST` | `/api/paiton/pull` | `docker pull` an image in the background |
+| `POST` | `/api/paiton/prepare` | Download an image's weight set into the cache |
 | `DELETE` | `/api/configs/{name}` | Remove a config (auto-prunes cache) |
 | `POST` | `/api/revisions/delete` | Delete a cached revision |
 | `WS` | `/ws` | Real-time state updates |
@@ -98,6 +114,44 @@ The `model` is the config name plus its quant, as shown on the card. Notes:
   corpus — it is far faster, and it still co-exists with your other GPU configs.
 - `-t 4` is deliberately conservative so the embedding model cannot starve the CPU work your GPU
   model does. Edit it in the Parameters box if you have cores to spare.
+
+## Paiton Backend
+
+[Paiton](https://github.com/Eliovp-BV/paiton-vllm-plugin) is ElioVP's vLLM plugin and kernel set for
+the Radeon AI PRO R9700 (RDNA4, `gfx1201`), shipped as prebuilt images on `ghcr.io`. A pinned vLLM,
+ROCm, Torch and the plugin are all inside the image, so nothing is built here and the manager
+downloads no weights: the first start of an image fetches **its own** weight set into `PAITON_CACHE`
+and checksums it. That is why a paiton config names an image and its entrypoint options rather than
+a HF repo and a quant, and why it is registered from the **Paiton** panel, not the deploy form.
+
+```bash
+PAITON_GPU=r9700 PAITON=1 ./up.sh up
+# or by hand:
+curl -X POST http://localhost:8000/api/paiton/pull -H 'Content-Type: application/json' \
+  -d '{"image": "ghcr.io/eliovp/paiton-vllm-plugin:qwen4-35b-a3b-rocm10-vllm029-20261211-r2.3"}'
+curl -X POST http://localhost:8000/api/paiton/prepare -H 'Content-Type: application/json' \
+  -d '{"image": "ghcr.io/eliovp/paiton-vllm-plugin:qwen4-35b-a3b-rocm10-vllm029-20261211-r2.3", "args": "--weights 4bit"}'
+curl -X POST http://localhost:8000/api/paiton -H 'Content-Type: application/json' \
+  -d '{"name": "qwen4-35b-a3b", "args": "--weights 4bit"}'
+```
+
+Disk comes in two parts: the image (**about 42 GB** for Qwen4-35B-A3B) and its weight set
+(**44.6 GB** at `--weights 4bit`, 41.2 GB at `3bit`), plus about 0.3 GB of compile caches per weight
+set. **Pull the image and press "Download weights" before the first request**: `--download-only`
+needs no GPU and keeps that hour out of llama-swap's health check, which is why the panel has the
+button at all.
+
+Options in a config are the *image's*, not vLLM's: `--weights 4bit|3bit`, `--kv fp8|bf16`,
+`--max-model-len`, `--max-num-seqs` (1–8), `--thinking on`, `--vision`, `--fast-prefill`,
+`--prefix-cache`. At 4-bit a request can use 262,144 tokens of context (499,712 at 3-bit).
+The port and `--weights-dir` are set by the manager. The container also gets
+`GPU_MAX_HW_QUEUES=1`, which Paiton's docs make RDNA4's fast decode path depend on.
+
+The image's own OpenAI server answers to a fixed model id (`qwen4`), so the llama-swap entry
+rewrites each request's model name with `useModelName`: clients only ever use the **config name**.
+
+Named images and their ids live in `backend/paiton.py` (`CATALOGUE`); any other tag can be typed
+into the panel, and then `PAITON_MODEL_NAME` (or the panel's last field) says what id it serves.
 
 ## radiance Backend
 

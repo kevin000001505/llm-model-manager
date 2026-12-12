@@ -10,13 +10,13 @@ from fastapi import BackgroundTasks, HTTPException, WebSocket, WebSocketDisconne
 from backend import config as cfg
 from backend.cache import scan_cache, prune_unreferenced_revisions
 from backend.config import (
-    BACKEND_LLAMA, BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, CPU_DEFAULT_KINDS, GPU_ALL, GPU_CPU,
-    KIND_CHAT, KINDS, QUANT_REGEX, RADIANCE_EXT, SOURCE_LOCAL,
+    BACKEND_LLAMA, BACKEND_PAITON, BACKEND_RADIANCE, BACKEND_STRATA, BACKENDS, CPU_DEFAULT_KINDS,
+    GPU_ALL, GPU_CPU, KIND_CHAT, KINDS, QUANT_REGEX, RADIANCE_EXT, SOURCE_LOCAL,
 )
 from backend.hf_hub import get_branches, get_commits, normalize_repo, pre_flight_size, resolve_sha
 from backend.models import (
-    LocalRadSetup, ModelSetup, PowerLimitReq, RadConvertReq, RevisionDeleteReq, StrataApply,
-    StrataSetup,
+    LocalRadSetup, ModelSetup, PaitonImageReq, PaitonSetup, PowerLimitReq, RadConvertReq,
+    RevisionDeleteReq, StrataApply, StrataSetup,
 )
 from backend.state import format_bytes, iter_configs, load_state, save_state
 from backend.sync import SAFE_ARG, radiance_config, sync_system
@@ -161,15 +161,19 @@ async def get_local_models():
 
 # --- API: GPUs ---
 async def get_gpus():
-    """The GPUs a config can be placed on, the kinds it can be, whether the radiance backend is
-    available, and the backend and GPU the deploy form starts on."""
+    """The GPUs a config can be placed on, the kinds it can be, which backends are available, and
+    the backend and GPU the deploy form starts on.
+
+    "engine" is the box's main backend (DEFAULT_BACKEND), which may be one the deploy form cannot
+    make -- paiton and strata configs come from their own panels -- so "defaults.backend" stays
+    whatever that form can actually start."""
     radiance_on = bool(cfg.MODELS_HOST)
-    backend = cfg.DEFAULT_BACKEND if cfg.DEFAULT_BACKEND in BACKENDS else BACKEND_LLAMA
+    backend = cfg.DEFAULT_FORM_BACKEND if cfg.DEFAULT_FORM_BACKEND in BACKENDS else BACKEND_LLAMA
     if backend == BACKEND_RADIANCE and not radiance_on:
         backend = BACKEND_LLAMA
     gpu = next((g for g in (cfg.DEFAULT_GPU, cfg.RADIANCE_GPU) if g in cfg.GPUS), GPU_ALL)
     return {
-        "defaults": {"backend": backend, "gpu": gpu},
+        "defaults": {"backend": backend, "gpu": gpu, "engine": cfg.DEFAULT_BACKEND},
         "gpus": [{"name": name, "device": device} for name, device in cfg.GPUS.items()],
         "cpu": GPU_CPU,
         # The placement each kind defaults to. The form applies it; the user can still change it.
@@ -182,7 +186,96 @@ async def get_gpus():
             "enabled": bool(cfg.STRATA_DATA_HOST),
             "gpu": cfg.STRATA_GPU if cfg.STRATA_GPU in cfg.GPUS else GPU_ALL,
         },
+        "paiton": {
+            "enabled": bool(cfg.PAITON_CACHE_HOST),
+            "gpu": cfg.PAITON_GPU if cfg.PAITON_GPU in cfg.GPUS else GPU_ALL,
+        },
     }
+
+
+# --- API: Paiton ---
+def _paiton_on():
+    from backend import paiton
+    if not paiton.enabled():
+        raise HTTPException(
+            status_code=400,
+            detail="paiton backend is off: set PAITON_CACHE_HOST (add docker-compose.paiton.yml).",
+        )
+    return paiton
+
+
+async def paiton_status():
+    """The image catalogue with what is pulled, the running pull, and the last prepare run."""
+    from backend import paiton
+    if not paiton.enabled():
+        return {"enabled": False, "images": [], "job": {"running": False},
+                "prepare": {"exists": False, "running": False}}
+    return await asyncio.to_thread(paiton.status)
+
+
+async def paiton_pull(req: PaitonImageReq):
+    paiton = _paiton_on()
+    try:
+        return await asyncio.to_thread(paiton.pull, req.image)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+async def paiton_prepare(req: PaitonImageReq):
+    """Download an image's weight set into the cache now, so serving it later only has to load."""
+    paiton = _paiton_on()
+    try:
+        return await asyncio.to_thread(paiton.prepare, req.image, req.args)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:
+        log.error(f"Starting the Paiton prepare run failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Starting the prepare run failed: {e}")
+
+
+async def setup_paiton(req: PaitonSetup):
+    """Register a Paiton image as a llama-swap model. Nothing is downloaded here: the image holds
+    the engine, and its own first start (or the Prepare button) fetches the weights."""
+    paiton = _paiton_on()
+    name = req.name.strip()
+    if not name or not SAFE_ARG.match(name):
+        raise HTTPException(status_code=400, detail="paiton config names may only use letters, digits and _./:=,+@-.")
+    try:
+        image = paiton.validate_image(req.image)
+        paiton.validate_args(req.args)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    served = req.model.strip() or paiton.image_model_name(image)
+    if not SAFE_ARG.match(served):
+        raise HTTPException(status_code=400, detail="the image's model id may only use letters, digits and _./:=,+@-.")
+    state = load_state()
+    original = req.original_name.strip()
+    existing = state.get(name)
+    if existing and existing.get("backend") != BACKEND_PAITON:
+        raise HTTPException(status_code=409, detail=f"A {existing.get('backend') or 'llama'} config named '{name}' exists already.")
+    if original and original != name and original in state:
+        del state[original]
+    params = {"image": image, "args": req.args.strip(), "model": served}
+    try:
+        from backend.sync import paiton_entry
+        paiton_entry(name, params)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    state[name] = {
+        "repo": "", "revision": "", "mmproj": "",
+        "quant": req.label.strip() or paiton.catalogue_entry(image).get("label") or image.rsplit(":", 1)[-1],
+        "params": params, "status": "ready", "backend": BACKEND_PAITON, "kind": KIND_CHAT,
+        "gpu": cfg.PAITON_GPU if cfg.PAITON_GPU in cfg.GPUS else GPU_ALL,
+    }
+    save_state(state)
+    sync_system(state)
+    pulled = any(e["image"] == image and e["pulled"] for e in paiton.catalogue())
+    hint = "" if pulled else " The image is not pulled yet: pull it before the first request."
+    return {"status": f"Serving {image} as '{name}'.{hint}"}
 
 
 # --- API: Strata ---

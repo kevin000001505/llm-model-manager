@@ -9,7 +9,7 @@ const AppState = (() => {
     let lastStorageStr = "";
     let lastCommitsStr = "";
     let selectedBranch = "main";
-    let gpuInfo = { defaults: { backend: "llama", gpu: "all" }, gpus: [], kinds: [], radiance: { enabled: false, gpu: "all" }, strata: { enabled: false, gpu: "all" } };
+    let gpuInfo = { defaults: { backend: "llama", gpu: "all" }, gpus: [], kinds: [], radiance: { enabled: false, gpu: "all" }, strata: { enabled: false, gpu: "all" }, paiton: { enabled: false, gpu: "all" } };
     let lastQuantData = null;
 
     return {

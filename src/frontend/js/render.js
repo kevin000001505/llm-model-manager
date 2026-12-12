@@ -82,6 +82,7 @@ const Render = (() => {
     }
 
     function repoLine(conf) {
+        if (conf.backend === "paiton") return `Paiton image: ${Utils.escapeHtml((conf.params && conf.params.image) || "?")}${conf.params && conf.params.args ? ` ${Utils.escapeHtml(conf.params.args)}` : ""}`;
         if (conf.backend === "strata") return "Strata preset (stacks/strata)";
         if (conf.source === "local") return `Local file: /models/${Utils.escapeHtml(conf.quant)}`;
         return `Repo: ${Utils.escapeHtml(conf.repo)}`;
@@ -104,7 +105,7 @@ const Render = (() => {
 
     // Which engine and card a config runs on; nothing for the plain llama.cpp-on-all-GPUs default.
     function buildPlacementBadge(conf) {
-        const engine = conf.backend === "radiance" || conf.backend === "strata" ? conf.backend : "";
+        const engine = ["radiance", "strata", "paiton"].includes(conf.backend) ? conf.backend : "";
         const gpu = conf.gpu && conf.gpu !== "all" ? conf.gpu : "";
         if (!engine && !gpu) return "";
         const label = [engine, gpu].filter(Boolean).join(" · ");
@@ -168,6 +169,14 @@ const Render = (() => {
                 <div class="flex gap-2">
                     <button onclick="editConfig('${name}')" class="bg-yellow-600 hover:bg-yellow-500 text-white text-xs py-1 px-3 rounded w-full">Edit</button>
                     <button onclick="deleteConfig('${name}')" class="bg-red-600 hover:bg-red-500 text-white text-xs py-1 px-3 rounded w-full">Delete</button>
+                </div>`;
+        }
+        // A Paiton image is edited in its own panel: the image and its options are the config.
+        if (conf.backend === "paiton") {
+            return `
+                <div class="flex flex-col gap-2 ml-4 min-w-[80px]">
+                    <button onclick="Paiton.edit('${name}')" class="bg-blue-600 hover:bg-blue-500 text-white text-xs py-1 px-3 rounded shadow transition">Edit</button>
+                    <button onclick="deleteConfig('${name}')" class="bg-red-600 hover:bg-red-500 text-white text-xs py-1 px-3 rounded shadow transition">Delete</button>
                 </div>`;
         }
         // Strata configs come from a prepared preset (stacks/strata/prepare.sh), not the HF form.

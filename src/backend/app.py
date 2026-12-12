@@ -20,12 +20,16 @@ from backend.api import (
     get_local_models,
     get_power,
     get_quants,
+    paiton_prepare,
+    paiton_pull,
+    paiton_status,
     radiance_local,
     radiance_recipes,
     set_power,
     setup_local_rad,
     start_convert,
     setup_model,
+    setup_paiton,
     setup_strata,
     strata_apply,
     strata_job,
@@ -37,8 +41,8 @@ from backend.api import (
 from backend.hf_hub import normalize_repo
 from backend.ui import versioned_index
 from backend.models import (
-    LocalRadSetup, ModelSetup, PowerLimitReq, RadConvertReq, RevisionDeleteReq, StrataApply,
-    StrataSetup,
+    LocalRadSetup, ModelSetup, PaitonImageReq, PaitonSetup, PowerLimitReq, RadConvertReq,
+    RevisionDeleteReq, StrataApply, StrataSetup,
 )
 from backend.state import iter_configs, load_state, save_state
 from backend.sync import sync_system
@@ -206,6 +210,26 @@ async def api_revision_delete(req: RevisionDeleteReq):
 @app.post("/api/setup")
 async def api_setup(req: ModelSetup, background_tasks: BackgroundTasks):
     return await setup_model(req, background_tasks)
+
+
+@app.get("/api/paiton")
+async def api_paiton_status():
+    return await paiton_status()
+
+
+@app.post("/api/paiton")
+async def api_paiton(req: PaitonSetup):
+    return await setup_paiton(req)
+
+
+@app.post("/api/paiton/pull")
+async def api_paiton_pull(req: PaitonImageReq):
+    return await paiton_pull(req)
+
+
+@app.post("/api/paiton/prepare")
+async def api_paiton_prepare(req: PaitonImageReq):
+    return await paiton_prepare(req)
 
 
 @app.post("/api/strata")

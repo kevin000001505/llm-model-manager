@@ -2,7 +2,7 @@
 
 ## Architecture
 - **Modular app**: `src/backend/` (FastAPI) + `src/frontend/` (vanilla HTML/CSS/JS). No lint/typecheck config.
-- **Test suite**: 274 tests — 242 backend + 32 frontend E2E. Run with `./dev.sh test` (no Docker).
+- **Test suite**: 337 tests — 305 backend + 32 frontend E2E. Run with `./dev.sh test` (no Docker).
   The frontend tests need `src/frontend/static/output.css` to exist, so they error out in a
   fresh clone until the Tailwind CSS is built; the backend tests stand alone.
 - **Two-container deployment**: `llm-model-manager` (API/UI) + `llama-swap` (llama-server proxy).
@@ -12,7 +12,7 @@
   - `src/backend/app.py` — FastAPI setup, lifespan, route definitions
   - `src/backend/api.py` — all route handlers (quants, commits, models, revisions, setup, configs)
   - `src/backend/config.py` — constants, paths, QUANT_REGEX, LLAMA_SHORT_FLAGS
-  - `src/backend/models.py` — Pydantic models (ModelSetup, RevisionDeleteReq, LocalRadSetup, RadConvertReq)
+  - `src/backend/models.py` — Pydantic models (ModelSetup, RevisionDeleteReq, LocalRadSetup, RadConvertReq, PaitonSetup, PaitonImageReq, StrataSetup, StrataApply, PowerLimitReq)
   - `src/backend/state.py` — load_state, save_state, iter_configs, format_bytes
   - `src/backend/cache.py` — scan_cache, in_use_revisions, prune_unreferenced_revisions
   - `src/backend/hf_hub.py` — resolve_sha, get_commits, pre_flight_size
@@ -20,9 +20,11 @@
   - `src/backend/download.py` — process_model (PTY download worker)
   - `src/backend/websocket.py` — ConnectionManager, manager singleton
   - `src/backend/radconvert.py` — local .rad files and the 4-bit `rad-convert` job
-  - `src/backend/tests/` — 242 pytest tests
+  - `src/backend/paiton.py` — the Paiton image catalogue, `docker pull` and the weight-download job
+  - `src/backend/strata.py` — Strata presets and the apply/prepare run
+  - `src/backend/tests/` — 305 pytest tests
   - `src/frontend/index.html` — SPA HTML (forms, layout, styling)
-  - `src/frontend/js/*.js` — 9 modular JS files (state, utils, api, filter, localmodels, render, ws, form, app)
+  - `src/frontend/js/*.js` — 13 modular JS files (state, utils, api, filter, localmodels, render, ws, form, power, paiton, strata, radiance, app)
   - `src/frontend/tests/` — 32 pytest E2E tests (HTML structure, form, API, styling, layout)
 
 ## Running
@@ -49,13 +51,18 @@ LLAMA_BACKEND=vulkan ./up.sh
 | `LLAMA_BACKEND` | GPU backend: `cuda`, `vulkan` |
 | `LLAMA_DOCKERFILE` | llama-swap Dockerfile path (default: `Dockerfile.llama.cuda`) |
 | `LLAMA_SWAP_CONTAINER` | llama-swap container name (default: `llama-swap`) |
+| `DEFAULT_BACKEND` | The box's main engine, first in the UI (default: `paiton`) |
+| `DEFAULT_FORM_BACKEND` | What the HF deploy form starts on (default: `radiance`) |
+| `PAITON_CACHE_HOST` | Host path of a Paiton image's `/models/cache`; unset turns the backend off |
+| `PAITON_IMAGE` / `PAITON_ARGS` / `PAITON_MODEL_NAME` | Defaults for a new Paiton config |
+| `PAITON_GPU` / `PAITON_GROUPS` / `PAITON_WEIGHTS_HOST` | Card, host render/video GIDs, optional read-only weights mount |
 
 ## Gotchas
 - **Model downloads use PTY** (`pty.openpty()`) to capture `tqdm` progress. Don't change the subprocess env.
 - **Revision pinning**: state stores resolved commit SHAs, not branches. Upstream `main` advances don't break pinned models. After a download completes, `refs/main` is updated to point to the downloaded SHA so `scan_cache_dir` can find it.
 - **Auto-prune**: on startup and after config deletion, unreferenced cache revisions are deleted automatically.
 - **No RPC mode**: the `/api/rpc_mode` toggle was removed; every config is synced. An `"rpc": "host:port"` param still becomes llama-server's `--rpc`.
-- **Form defaults**: `DEFAULT_BACKEND` (default `radiance`) and `DEFAULT_GPU` (default `r9700`) set the deploy form's starting placement via `GET /api/gpus` → `defaults`; radiance off → llama, unknown GPU → `RADIANCE_GPU` → all.
+- **Form defaults**: `DEFAULT_FORM_BACKEND` (default `radiance`) and `DEFAULT_GPU` (default `r9700`) set the deploy form's starting placement via `GET /api/gpus` → `defaults`; radiance off → llama, unknown GPU → `RADIANCE_GPU` → all. `DEFAULT_BACKEND` is a different thing: the box's **engine** (default `paiton`), reported as `defaults.engine`, which may name a backend that form cannot make (`PANEL_BACKENDS`).
 - **llama-swap restarts** happen asynchronously after every config change (in a background thread).
 - **llama.cpp pin**: `LLAMA_CPP_REF` in `docker-compose.yml` is the single source of truth
   (now `bd9a15f6`, 2026-12-04, for Qwen4/Engram). It sat at `d2462f8f` (2026-06-09) for months
@@ -106,6 +113,20 @@ LLAMA_BACKEND=vulkan ./up.sh
 - **4-bit convert job**: `POST /api/radiance/convert` (`{source, name, method}`) downloads a HF bf16 repo to `/models/rad/src/` (or uses a folder under `/models`), then tries recipes with `rad-convert --plan-only` (declare + kernel check, writes nothing) and converts with the first that plans, in a container named `radiance-convert`, to `NAME.converting.rad`, renamed to `NAME.rad` on exit 0. `auto` = generic round-to-nearest int4 (`i4 group=128 scale=f16 rule=search` on attention/MLP, `i4 scale=bf16` on routed experts), then the same with `--set quantization_config.quant_method=compressed-tensors`, then (MoE only) experts alone. Stock recipes from the image can be picked; ones that read `$CALIB` are refused. One job at a time; state in `/models/rad/.convert-job.json`; `recover()` in the lifespan hook.
 - **Radiance drafter**: the form's drafter select (radiance only; the MTP checkbox is llama.cpp's) maps auto / adaptive / off to `num-speculative-tokens` and `draft-window` (`Utils.applyDrafter`).
 
+## Paiton backend
+- `backend: paiton` configs run [Paiton](https://github.com/Eliovp-BV/paiton-vllm-plugin) — ElioVP's vLLM plugin and `gfx1201` kernels for the R9700 — as a sibling container from llama-swap (`paiton_entry` in `sync.py`), like radiance and Strata. This box's **default engine** (`DEFAULT_BACKEND=paiton`).
+- The images are prebuilt on `ghcr.io/eliovp/paiton-vllm-plugin:TAG` and hold a pinned vLLM + ROCm + Torch + the plugin. **Nothing is built and no weights are downloaded by the manager**: the image's own first start fetches its weight set into `PAITON_CACHE_HOST` and checksums it. So a paiton config's params are `{image, args, model}` — not a HF repo and quant — and `repo`/`revision` are empty.
+- Register with `POST /api/paiton` (`{name, image, args, model, label, original_name}`); the HF form (`/api/setup`, `BACKENDS`) does not take it, and `PANEL_BACKENDS` is what that distinction is called. UI cards show Edit (back into the panel) and Delete.
+- Needs `docker-compose.paiton.yml` in `COMPOSE_FILE` (or `PAITON=1 ./up.sh up`). Unset `PAITON_CACHE_HOST` turns the backend off.
+- **`useModelName`**: the image's OpenAI server answers to a fixed id (`qwen4` for Qwen4-35B-A3B), not to the config name llama-swap routes by, so the entry rewrites the request's model name. Clients only ever use the config name. New tag → set its id in `CATALOGUE` or in the panel's last field.
+- **`CATALOGUE`** in `paiton.py` holds the known tags with their served id, suggested args, sizes and (for MiniCPM5) a non-default container port. Any other tag can be typed in; `image_port`/`image_model_name` then fall back to `PAITON_PORT` / `PAITON_MODEL_NAME`.
+- **Two long jobs, both pollable**: `POST /api/paiton/pull` (`docker pull`, 12–42 GB, in a thread, progress in `paiton.status()["job"]`) and `POST /api/paiton/prepare` (runs the image with `--download-only` in a container named `paiton-prepare`, so the 44.6 GB weight download happens **outside** the serving path; needs no GPU). `GET /api/paiton` returns the catalogue, both jobs and free space under `/models`.
+- `healthCheckTimeout` is 1800 when any paiton config exists (900 otherwise): enough for a prepared image that recompiles for changed settings, not for a cold weight download — that is what Prepare is for.
+- Container flags (`paiton_entry`): `--ipc host` (vLLM's workers need the shared memory), `-e GPU_MAX_HW_QUEUES=1` (RDNA4's fast decode path, per Paiton's docs), `--device /dev/kfd --device /dev/dri`, `--group-add` per `PAITON_GROUPS`, `seccomp=unconfined`, `memlock=-1:-1`, cache at `/models/cache`, optional `PAITON_WEIGHTS_HOST` read-only at `/weights` (adds `--weights-dir /weights`).
+- **Options are the image's, not vLLM's**: `--weights 4bit|3bit`, `--kv fp8|bf16`, `--max-model-len`, `--max-num-seqs` (1–8), `--thinking on`, `--vision`, `--fast-prefill`, `--prefix-cache`. `validate_args` allows plain flags and values only (they end up in a `sh -c` string) and refuses what the entry sets itself (`--weights-dir`, `--port`, `--host`, `--listen`).
+- `restart_llama_swap` stops `llm-model-manager.paiton=1` containers too (`docker stop -t 120`).
+- Tests: `src/backend/tests/test_paiton.py` (39).
+
 ## Strata backend
 - `backend: strata` configs run [Strata](https://github.com/Niko1221/Strata) (AMD HIP) as a sibling container from llama-swap (`strata_entry` in `sync.py`), like radiance. Strata downloads and prepares its own model, so a strata config names a saved Strata **preset**, not a HF repo: no snapshot lookup, no download, `repo`/`revision` empty.
 - Register one with `POST /api/strata` (`{"name", "preset", "label"}`); the HF form (`/api/setup`, `BACKENDS`) does not take it. UI cards show Delete only.
@@ -123,7 +144,7 @@ LLAMA_BACKEND=vulkan ./up.sh
 - Tests: `src/backend/tests/test_power.py` (fake sysfs tree).
 
 ## Frontend Module Structure
-The inline JS (~700 lines) has been modularized into 9 files loaded via `<script>` tags:
+The inline JS has been modularized into 13 files loaded via `<script>` tags:
 - `state.js` — Shared application state (configs, models, expanded sets, GPU info)
 - `utils.js` — DOM helpers, debounce, JSON validation, status display
 - `api.js` — API communication (fetchGpus, fetchQuants, fetchCommits, setupConfig, deleteConfig, deleteRevision)
@@ -132,6 +153,10 @@ The inline JS (~700 lines) has been modularized into 9 files loaded via `<script
 - `render.js` — UI rendering (config cards, storage cards, progress bars, quant badges)
 - `ws.js` — WebSocket connection with auto-reconnect
 - `form.js` — Form handling, JSON validation, mmproj symlink path updates
+- `power.js` — GPU power-limit panel
+- `paiton.js` — Paiton panel: image catalogue, pull, weight download, the config form
+- `strata.js` — Strata settings panel
+- `radiance.js` — local `.rad` files and the 4-bit convert job
 - `app.js` — Main entry point, wires all modules, exposes functions for inline HTML handlers
 
 ## llama-swap backends
